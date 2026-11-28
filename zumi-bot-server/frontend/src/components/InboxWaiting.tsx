@@ -1,7 +1,10 @@
 import { Fragment, useEffect, useState } from 'react'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
+import type { CoachEntry } from '@zumibot/shared/coach'
 import { inboxRows, rowKey, type AnsweredLine, type InboxAnswer, type WaitingEntry } from '../state/inbox'
 import { InboxCard } from './InboxCard'
+import { CoachDecided } from './CoachDecided'
+import { linesBesideDecided } from '../state/coach'
 
 type Point = { x: number; y: number }
 type HandoffEntry = Extract<WaitingEntry, { kind: 'handoff' }>
@@ -13,6 +16,11 @@ interface Props {
   agents: readonly AgentSummary[]
   /** Answered here: held while the send is on its way, then a few seconds (the app keeps them, see useInboxHolds). */
   lines: readonly AnsweredLine[]
+  /** All the Coach's entries: its recently decided ones show here under the cards, with Undo. */
+  coach: readonly CoachEntry[]
+  onCoachReload: () => void
+  /** An Undo went through: the answered line under that key (its press) is no longer true and goes. */
+  onCoachUndone: (key: string) => void
   /** Why an answer from here failed, by entry key. */
   errors: Record<string, string>
   onAnswer: (entry: WaitingEntry, answer: InboxAnswer) => void
@@ -36,6 +44,9 @@ export function InboxWaiting({
   chats,
   agents,
   lines,
+  coach,
+  onCoachReload,
+  onCoachUndone,
   errors,
   onAnswer,
   onOpenChat,
@@ -51,12 +62,17 @@ export function InboxWaiting({
   }, [])
 
   // The app drops expired lines itself; the clock here is only for "waiting N min", so lines are judged at this render.
-  const rows = inboxRows(entries, lines, Date.now())
+  // A decided suggestion shows as its own row with Undo, so the answered line it left is not shown a second time.
+  const rows = inboxRows(entries, linesBesideDecided(lines, coach), Date.now())
+  const decidedRowsShown = <CoachDecided entries={coach} onReload={onCoachReload} onUndone={(id) => onCoachUndone(`coach:${id}`)} />
   if (rows.length === 0) {
     return (
-      <div className="file-note" data-testid="inbox-waiting-empty">
-        Nothing is waiting for you.
-      </div>
+      <>
+        <div className="file-note" data-testid="inbox-waiting-empty">
+          Nothing is waiting for you.
+        </div>
+        {decidedRowsShown}
+      </>
     )
   }
   return (
@@ -64,7 +80,8 @@ export function InboxWaiting({
       {rows.map((row) => {
         const line = row.kind === 'answered' ? row.line : null
         const e = row.entry
-        const chat = e === null || e.kind === 'workflow' || e.kind === 'todo' ? undefined : chats.find((c) => c.id === e.chatId)
+        const chat =
+          e === null || e.kind === 'workflow' || e.kind === 'todo' || e.kind === 'coach' ? undefined : chats.find((c) => c.id === e.chatId)
         // Same key and same child slots either way, so the card is the same component under its line.
         return (
           <Fragment key={rowKey(row)}>
@@ -88,7 +105,9 @@ export function InboxWaiting({
                     ? onOpenRun(e.approval.workflowId, e.approval.runId)
                     : e.kind === 'todo'
                       ? onOpenTodo(e.item.id)
-                      : onOpenChat(e.chatId)
+                      : e.kind === 'coach'
+                        ? onOpenChat(e.entry.proposal.chatId)
+                        : onOpenChat(e.chatId)
                 }
                 onShowDesktop={(agent, point) => {
                   if (e.kind === 'card' || e.kind === 'handoff') onShowDesktop(e.chatId, agent, point)
@@ -101,6 +120,7 @@ export function InboxWaiting({
           </Fragment>
         )
       })}
+      {decidedRowsShown}
     </>
   )
 }

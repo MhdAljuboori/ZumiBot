@@ -66,6 +66,8 @@ import { capEngines } from './core/caps/capEngines'
 import { SpendCaps } from './core/caps/spendCaps'
 import { RoutineRunner } from './core/routines/routineRunner'
 import { LimitResumes } from './core/chat/limitResumes'
+import { LaterSends } from './core/chat/laterSends'
+import { splitTodo } from '@zumibot/shared/todos'
 import { RoutineStore } from './core/routines/routineStore'
 import { createScheduler } from './core/routines/scheduler'
 import { routineEditing } from './core/routines/routineEditing'
@@ -125,6 +127,10 @@ import { ApprovalStore } from './core/store/approvalStore'
 import { SidebarStore } from './core/store/sidebarStore'
 import { capNote, effectiveLimit } from '@zumibot/shared/memory'
 import { MemoryStore, isAutoMemoryOff, memoryRoot } from './core/memory/memoryStore'
+import { AgentCoach } from './core/coach/agentCoach'
+import { CoachActions } from './core/coach/coachActions'
+import { runCoach } from './core/coach/coachCall'
+import { CoachStore } from './core/coach/coachStore'
 import { MemoryTurns } from './core/memory/memoryTurns'
 import { AgentAsks } from './core/asks/askService'
 import { serveAskIpc } from './core/asks/askIpc'
@@ -136,11 +142,14 @@ import { PullRequests } from './core/github/pullRequests'
 import { PrWatcher } from './core/github/prWatcher'
 import { TodoService } from './core/todos/todoService'
 import { DispatchService } from './core/dispatch/dispatchService'
+import { XrayService } from './core/xray/xrayService'
 import { migrateToBoard } from './core/todos/boardMigration'
 import { SearchIndex } from './core/search/searchIndex'
 import { serveTodoIpc } from './core/todos/todoIpc'
 import { ProcessService, type RunEndEvent } from './core/processes/processService'
 import { serveProcessIpc } from './core/processes/processIpc'
+import { serveRecallIpc } from './core/recall/recallIpc'
+import { RecallService } from './core/recall/recallService'
 import { ProcessWakes } from './core/processes/processWakes'
 import { RunResults } from './core/processes/runResults'
 import { runAuditRecord } from './core/audit/runAudit'
@@ -258,8 +267,9 @@ export async function startServer(
     const chats = new ChatStore(dataDir)
     const projectsDir = join(home, '.claude', 'projects')
     const costBaseline = createCostBaseline(projectsDir)
+    const usageStore = new UsageStore(join(dataDir, 'usage-records.jsonl'))
     const usage = new UsageService({
-      store: new UsageStore(join(dataDir, 'usage-records.jsonl')),
+      store: usageStore,
       cache: new EstimateCache(join(dataDir, 'usage-estimates.json')),
       chats,
       projectsDir,
@@ -308,6 +318,15 @@ export async function startServer(
         void auditLog.append(r)
       },
       routineOf: (chatId) => runner?.routineOfChat(chatId) ?? null
+    })
+    // Turn X-ray: put together on each ask from the stores above and the CLI's session logs; it keeps nothing.
+    const xray = new XrayService({
+      chats,
+      dispatch,
+      audit: { each: (f) => auditLog.each(f) },
+      usage: usageStore,
+      projectsDir,
+      now: () => Date.now()
     })
     // Every chat's messages, for chats:search: built in the background once the server listens, kept by these listeners.
     const search = new SearchIndex({ store: chats, log: (l) => console.error(l) })
@@ -836,6 +855,10 @@ export async function startServer(
     undo.push(() => processIpc.close())
     const vaultIpc = await serveVaultIpc({ items: (agent) => vault.agentItems(agent) })
     undo.push(() => vaultIpc.close())
+    // Hive recall: an agent's `recall:` read fresh on every turn and every call, so turning it off stops a running turn's next call.
+    const recallScopeOf = async (agent: string) => (await agents.list()).find((a) => a.name === agent && a.error === null)?.recall ?? null
+    const recallIpc = await serveRecallIpc({ service: new RecallService({ index: search, store: chats, scopeOf: recallScopeOf }) })
+    undo.push(() => recallIpc.close())
     // Suggested replies: a chat gone idle on a reply that asks the user gets their likely next messages (replyOptions.ts).
     const replyOptions = new ReplyOptions({
       store: chats,
@@ -857,6 +880,55 @@ export async function startServer(
           onCost: (c, id) => usage.recordModerator(chatId, c, id, Date.now())
         })
       }
+    })
+    // Agent Coach: after a chat goes quiet, Haiku reads the user's corrections and proposes rules for the Inbox (coach/).
+    const claudeDir = process.env['CLAUDE_CONFIG_DIR'] || join(home, '.claude')
+    const coachStore = new CoachStore(join(dataDir, 'coach.json'))
+    // An empty payload: a proposal's text never rides an event, the tab asks coach:list.
+    const coachChanged = (): void => hub.broadcast({ event: 'coach:changed', payload: {} })
+    const coachActions = new CoachActions({
+      store: coachStore,
+      chats,
+      agents: () => agents.list(),
+      memory: memoryStore,
+      agentsDir: config.agentsDir,
+      home,
+      claudeDir,
+      changed: coachChanged,
+      now: () => Date.now()
+    })
+    const agentCoach = new AgentCoach({
+      store: coachStore,
+      chats,
+      agents: () => agents.list(),
+      readAgent: (filePath) => agents.read(filePath),
+      memoryIndex: async (agent) => {
+        try {
+          return await readFileText(join(memoryStore.dirOf(agent), 'MEMORY.md'), 'utf8')
+        } catch {
+          return null // none yet, or an agent name the store refuses
+        }
+      },
+      // Built later; only ever called from a sweep, by which time it exists.
+      running: (chatId) => chatService.isRunning(chatId),
+      read: async (chatId, input, signal) => {
+        const bin = await claude.locate()
+        if (!bin) return null
+        await runEnv.ready()
+        // No tools and no session: the home folder is only where the call starts.
+        return runCoach({
+          bin,
+          cwd: homedir(),
+          env: runEnv.env(),
+          input,
+          signal,
+          onCost: (c, id) => usage.recordCoach(chatId, c, id, Date.now())
+        })
+      },
+      changed: coachChanged,
+      home,
+      claudeDir,
+      now: () => Date.now()
     })
     // Agent asks: B's turn runs through ChatService, which is built later, so `run` reaches it by closure.
     const asks = new AgentAsks({
@@ -1103,6 +1175,7 @@ export async function startServer(
       askEnd: (turn) => asks.endTurn(turn),
       automationTurns: { create: (owner, o) => automationIpc.createAutomationTurn(owner, o) },
       processTurns: { create: (owner) => processIpc.createProcessTurn(owner) },
+      recallTurns: { create: (owner) => recallIpc.createRecallTurn(owner), scopeOf: recallScopeOf },
       onRunCost: (e) => {
         usage.recordRun(e)
         workflowRunner.chatCost(e.chatId, e.cost.totalUsd) // an Agent step's turn: its run shows what it cost
@@ -1536,6 +1609,25 @@ export async function startServer(
         return extensions.engineCommands(folder, agent).catch(() => null)
       }
     })
+    // `/later` messages (agent-commands.md, /later): each goes in at its time as the user's own, resolved as a typed message would be then.
+    const laterSends = new LaterSends({
+      store: chats,
+      send: async (chatId, text, at, messageId) => {
+        const { todo, rest } = splitTodo(text)
+        const command = await commands.forSend(chatId, rest)
+        const asks = todo || command?.todos === true ? (true as const) : undefined
+        // Settles once the message is stored or queued, not when its turn ends; `once` under its own id, so one already in
+        // the chat (sent just before a crash) is not sent again.
+        await new Promise<void>((resolve, reject) => {
+          tasks
+            .submit(chatId, text, [], undefined, messageId, command, asks, 'later', undefined, { once: true, later: at, committed: () => resolve() })
+            .catch(reject)
+        })
+      },
+      push,
+      now: () => Date.now(),
+      newId: () => randomUUID()
+    })
     // Whether a routine's or workflow's spend cap can hold for its agents' engines: at save, and again where a run starts.
     const capEngineCheck = capEngines({ agents: () => agents.list(), chats })
     runner = new RoutineRunner({
@@ -1785,6 +1877,8 @@ export async function startServer(
         .catch((err) => console.error('renaming spend caps failed:', err instanceof Error ? err.message : err))
       feed.reset()
       await settings.renameAgent(from, to)
+      // Caught like the stores below: a coach.json failure must not skip the renames after it.
+      await coachStore.renameAgent(from, to).then(coachChanged, writeFailed('renaming coach agents'))
       const layout = await sidebar.renameAgent(from, to)
       if (layout) sidebarChanged(layout)
       // Last and caught: a routines-store failure must not skip the renames above.
@@ -1809,6 +1903,7 @@ export async function startServer(
         await connectorStore.forgetAgents(names).catch(writeFailed('dropping connector switches'))
         await channelStore.forgetAgents(names).catch(writeFailed('dropping channel switches'))
         await launchTrust.remove(names).catch(() => console.error('dropping agent launches failed'))
+        await coachStore.forgetAgents(names).then(coachChanged, writeFailed('dropping coach suggestions'))
       },
       remembered: () => [
         ...new Set([
@@ -1817,10 +1912,15 @@ export async function startServer(
           ...desktops.agents(),
           ...vault.agents(),
           ...connectorStore.agents(),
-          ...launchTrust.agents()
+          ...launchTrust.agents(),
+          ...coachStore.agents()
         ])
       ],
-      notify: (renamed) => hub.broadcast({ event: 'agents:changed', payload: renamed }),
+      notify: (renamed) => {
+        hub.broadcast({ event: 'agents:changed', payload: renamed })
+        // Any agent file change, an agents:save included: a switch turned off aborts a running check.
+        agentCoach.agentsChanged().catch(() => console.error('agent coach switch check failed'))
+      },
       onError: (err) => console.error('agents sync failed:', err)
     })
 
@@ -1870,6 +1970,15 @@ export async function startServer(
       workflowProblems: (w) => workflowRunner.problems(w),
       chats,
       agents: () => agents.list(),
+      // The user scope only, through the Settings page's own checks and broadcast; a result never names the folder.
+      skills: {
+        list: () => extensions.userSkills(),
+        get: async (name) => {
+          const v = await extensions.skill('user', home, name)
+          return { name: v.name, description: v.description, body: v.body, stamp: v.stamp }
+        },
+        save: (input) => extensions.saveSkill('user', home, input)
+      },
       // Read per call: the zone the page last reported (else the server's), and the folders the new-chat screen would pick.
       ctx: async () => {
         const s = await settings.get()
@@ -2056,6 +2165,14 @@ export async function startServer(
       workflowEditing: workflowEdit,
       inbox: workflowMessages,
       inboxChanged,
+      coach: {
+        list: () => coachActions.list(),
+        apply: (...a) => coachActions.apply(...a),
+        dismiss: (id) => coachActions.dismiss(id),
+        undo: (id) => coachActions.undo(id),
+        renameAgent: (from, to) => coachStore.renameAgent(from, to)
+      },
+      coachChanged,
       chatService,
       groupService,
       tasks,
@@ -2064,6 +2181,7 @@ export async function startServer(
       push,
       reads,
       limits,
+      later: laterSends,
       chatRemoved: (id) => notify.chatRemoved(id),
       attachments: files,
       snapshots,
@@ -2135,6 +2253,7 @@ export async function startServer(
       extensions,
       connectors,
       audit: auditLog,
+      xray,
       isolation,
       channels: { services: channels, store: channelStore }
     })
@@ -2161,6 +2280,7 @@ export async function startServer(
       workflowScheduler.stop()
       stopWatchers()
       limits.stop()
+      laterSends.stop()
       tasks.shutdown()
       summaries.stopAll()
       keepWarm.stop()
@@ -2211,6 +2331,8 @@ export async function startServer(
     // A chat the usage limit stopped before the restart still continues at its reset (or now, when that passed). A
     // paused chat's wait sends nothing: it is dropped when it comes due.
     await step('recovering usage limit waits', () => limits.recover())
+    // A /later whose time passed while the server was off goes now.
+    await step('recovering /later messages', () => laterSends.recover())
     // Folders of chats deleted while the server was off (or of a copied-in data dir). Only the count is logged.
     await step('sweeping chat temp folders', async () => {
       const removed = await tmp.sweep((await chats.list()).map((c) => c.id))
@@ -2260,7 +2382,12 @@ export async function startServer(
       server.closeAllConnections()
     })
 
+    // Read once before the sync's removal pass: remembered() answers from the last read.
+    await step('reading Agent Coach suggestions', () => coachStore.read())
     await sync.start()
+    agentCoach.start()
+    // Before the lock goes: a later startup failure must not leave the first-sweep timer to spawn a Haiku call.
+    undo.push(async () => agentCoach.close())
     try {
       // An agent file changed on disk: its cached loadouts go too (their key holds the file's text, this only frees them sooner).
       const unwatch = agents.watch(() => {
@@ -2326,12 +2453,14 @@ export async function startServer(
         stopWatchers() // nor a file change or a new mail starting one
         runner.stop() // nor a usage-limit wait resuming; recover() arms it again at the next start
         limits.stop() // the same for a chat's own wait
+        laterSends.stop() // and for a /later message; recover() arms them again
         // No Wait or limit timer fires and no step result is written from here on; the runs stay as stored for recover().
         workflowRunner.stop()
         bare.stopAll() // after stop(): a call killed before it would be written as a failed visit and reported
         tasks.shutdown() // before stopAll: the runs it stops must not start queued tasks
         asks.close() // before stopAll too: an ask made while runs end is refused, not started
         replyOptions.close() // its Haiku calls are child processes; none may outlive the server
+        agentCoach.close() // the same for its check
         summaries.stopAll() // a summary call is a child process; it must not outlive the server
         keepWarm.stop() // before side.stopAll: no new ping may start while the running ones stop
         prWatcher.stopAll() // its timers only read GitHub, but none may outlive the server

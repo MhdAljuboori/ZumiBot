@@ -8,6 +8,7 @@ import {
   nativeImage,
   nativeTheme,
   Notification,
+  powerMonitor,
   screen,
   session,
   shell as electronShell,
@@ -15,7 +16,9 @@ import {
 } from 'electron'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { cleanAgentList, cleanHotkey, type IslandSettings } from '@zumibot/shared/island'
+import { cleanAgentList, cleanHotkey, type IslandOpenTarget, type IslandSettings } from '@zumibot/shared/island'
+import { safeOpenPath } from '@zumibot/shared/desktop'
+import { cleanChatId, cleanHexColor } from '@zumibot/shared/popout'
 import { LOCAL_RESTART_EXIT, LOCAL_UPDATES_ENV, UPDATE_LOG_FILE } from '@zumibot/shared/update'
 import { SPONSOR_URL } from '@zumibot/shared/sponsor'
 import { resolveDataDir } from '@zumibot/backend/config'
@@ -27,9 +30,11 @@ import { LEGACY_APP_DIR, migrateLegacyShell } from './legacyName'
 import { readPortalPrefersDark } from './desktopTheme'
 import { createIslandHost, type IslandHost } from './island'
 import { agentsFor, loadIslandPrefs, renameAgentIn, saveIslandPrefs, withAgents } from './islandPrefs'
+import { createLiveListening, type LiveListening } from './liveListening'
 import { createLocalHost, LaunchAborted } from './localHost'
+import { createPopoutHost, setPopoutTitleBar, type PopoutHost, type PopoutWindow } from './popouts'
 import { portInUse, startLocalServer, type LocalServer } from './localServer'
-import { isPermissionAllowed, isSameOrigin } from './navigation'
+import { isPermissionAllowed, isSameOrigin, isWakeMediaAllowed } from './navigation'
 import { checkDesktopNotification, createClickRelay, createDesktopNotifier } from './notifications'
 import { isLoginUrl, QUIET_RETRY_MS, quietStep } from './quietStart'
 import { runningMessage, switchMessage } from './quitGuard'
@@ -51,12 +56,14 @@ import { createDesktopSync } from './syncDesktop'
 import { wantsSync } from './syncTrigger'
 import { trayMenuTemplate } from './tray'
 import { createVoiceHotkey, type VoiceHotkey } from './voiceHotkey'
+import { startWakeListener } from './wakeListener'
 import { askUnsavedChanges, createWindow, showHidden, whenRealScreen, type ShellWindow } from './window'
 
 const SAVE_REPLY_TIMEOUT_MS = 10_000
 const BUSY_POLL_MS = 2_000 // the close flow is synchronous, so it reads the last polled running count
 const BUSY_REFRESH_MS = 500
 const LOCAL_COOKIE = 'cb_local'
+const WAKE_PAGE = join(__dirname, 'pages/wake.html')
 
 let shell: ShellWindow | null = null
 let choice: ServerChoice | null = null
@@ -75,7 +82,9 @@ let quitRequested = false
 let exiting = false // the app is really quitting (before-quit let it through): the island window may close
 let tray: Tray | null = null
 let island: IslandHost | null = null // made once the app is ready
+let popouts: PopoutHost | null = null // chats popped out into windows of their own; made once the app is ready
 let voiceHotkey: VoiceHotkey | null = null // the desk shortcut that starts and stops a voice conversation on the island
+let live: LiveListening | null = null // the wake word's orchestration, made with the island
 // A login start (--hidden) stays out of sight while the server and the network come up.
 let quiet = wantsHidden(process.argv)
 const quietStartedAt = Date.now()
@@ -102,6 +111,17 @@ function requestQuit(): void {
   quitRequested = true
   if (shell && !shell.win.isDestroyed()) shell.win.close()
   else app.quit()
+}
+
+/** The island follows the connected server, and so does the wake word: both need one to be there. */
+function setIslandOrigin(origin: string | null): void {
+  island?.setOrigin(origin)
+  live?.setConnected(origin !== null)
+}
+
+/** The app page said its build handles wake clips (false on every main page load and server switch until it says so again). */
+function setWakeUsable(usable: boolean): void {
+  live?.setUsable(usable)
 }
 
 function showPendingSync(): void {
@@ -135,11 +155,38 @@ function createTray(): void {
     const image = nativeImage.createFromPath(join(__dirname, 'tray.png')).resize({ width: size, height: size })
     tray = new Tray(image)
     tray.setToolTip('ZumiBot')
-    const sponsor = (): void => void electronShell.openExternal(SPONSOR_URL)
-    tray.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate({ open: () => showMain(), sponsor, quit: requestQuit })))
+    refreshTray()
   } catch (err) {
     console.error('creating the tray failed:', err)
   }
+}
+
+// Rebuilt whenever the Live listening setting changes, from Settings or from the tray itself.
+function refreshTray(): void {
+  if (!tray) return
+  const sponsor = (): void => void electronShell.openExternal(SPONSOR_URL)
+  tray.setContextMenu(
+    Menu.buildFromTemplate(
+      trayMenuTemplate({
+        open: () => showMain(),
+        sponsor,
+        quit: requestQuit,
+        live: { checked: loadIslandPrefs(islandFile()).liveListening, toggle: toggleLiveListening }
+      })
+    )
+  )
+}
+
+/** The tray's checkbox: flips the saved setting through the same place as Settings does. */
+function toggleLiveListening(): void {
+  const before = loadIslandPrefs(islandFile())
+  try {
+    saveIslandPrefs(islandFile(), { ...before, liveListening: !before.liveListening })
+    live?.setSetting(!before.liveListening)
+  } catch (err) {
+    console.error('saving the island settings failed:', err)
+  }
+  refreshTray() // also puts the box back when the save failed
 }
 
 const islandFile = (): string => join(app.getPath('userData'), 'island.json')
@@ -186,10 +233,31 @@ const fromApp = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolea
   !!shell && shell.origin !== '' && e.sender === shell.win.webContents && !!e.senderFrame && isSameOrigin(e.senderFrame.url, shell.origin)
 // The island channels also refuse a subframe of the app page: they change what the shell does outside the window.
 const fromAppMain = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean => fromApp(e) && e.senderFrame === e.sender.mainFrame
+// A popout's channels answer only its own main frame, on the server the main window is connected to.
+const fromPopout = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): PopoutWindow | null => {
+  const p = popouts?.find(e.sender) ?? null
+  if (!p || !shell || p.origin !== shell.origin || !e.senderFrame || e.senderFrame !== e.sender.mainFrame) return null
+  return isSameOrigin(e.senderFrame.url, p.origin) ? p : null
+}
+
+/** The main window comes to the user's workspace and, on the app page, opens the chat the island or a popout named. */
+function openMainAt(t: IslandOpenTarget): void {
+  showMain('bring') // the island and popouts are how the user stays where they work
+  // Only the app page listens; a picker or error page in the window has no one to tell.
+  if (t.chatId && shell && !shell.win.isDestroyed() && shell.origin !== '' && isSameOrigin(shell.win.webContents.getURL(), shell.origin)) {
+    shell.win.webContents.send('desktop:islandOpen', t)
+  }
+}
 
 const islandSettings = (origin: string): IslandSettings => {
   const p = loadIslandPrefs(islandFile())
-  return { agents: agentsFor(p, origin), startAtLogin: p.startAtLogin, voiceHotkey: p.voiceHotkey }
+  return {
+    agents: agentsFor(p, origin),
+    startAtLogin: p.startAtLogin,
+    voiceHotkey: p.voiceHotkey,
+    liveListening: p.liveListening,
+    wakeStatus: live?.status() ?? 'off'
+  }
 }
 
 // --- local server -------------------------------------------------------------------------------------------------
@@ -223,7 +291,7 @@ function dropCookie(origin: string): void {
 }
 
 async function stopLocal(): Promise<void> {
-  island?.setOrigin(null)
+  setIslandOrigin(null)
   const s = localServer()
   stopPolling()
   await host.stop()
@@ -236,7 +304,9 @@ function launchPort(): number {
 
 async function launchLocal(): Promise<LocalServer> {
   // A WSL server gets only what wslLaunch forwards; the ClaudeBot data it would migrate is a Linux-only folder.
-  const env: NodeJS.ProcessEnv = inWsl ? { ...process.env } : { ...process.env, ZUMIBOT_MIGRATE_FROM: join(app.getPath('appData'), LEGACY_APP_DIR) }
+  const env: NodeJS.ProcessEnv = inWsl
+    ? { ...process.env }
+    : { ...process.env, ZUMIBOT_MIGRATE_FROM: join(app.getPath('appData'), LEGACY_APP_DIR) }
   if (app.isPackaged) env['NODE_ENV'] = 'production'
   // Never a random port: webhook URLs must stay the same between launches.
   env['ZUMIBOT_PORT'] = String(launchPort())
@@ -286,7 +356,13 @@ async function launchLocal(): Promise<LocalServer> {
   }
   const started = s
   // The local origin only, so no other server ever sees the secret.
-  await session.defaultSession.cookies.set({ url: started.origin, name: LOCAL_COOKIE, value: started.secret, httpOnly: true, sameSite: 'strict' })
+  await session.defaultSession.cookies.set({
+    url: started.origin,
+    name: LOCAL_COOKIE,
+    value: started.secret,
+    httpOnly: true,
+    sameSite: 'strict'
+  })
   busyTimer = setInterval(() => {
     void started.busy().then(
       (n) => (busyCount = n),
@@ -339,8 +415,9 @@ function newWindow(origin: string, mode: 'local' | 'vps'): ShellWindow {
         else if (isSameOrigin(url, origin)) endQuiet(false)
       }
       // The strip follows the app page only: not a login page (the island would redirect there too) or a server error.
-      if (origin !== '' && !serverError && isSameOrigin(url, origin) && !isLoginUrl(url, origin)) island?.setOrigin(origin)
+      if (origin !== '' && !serverError && isSameOrigin(url, origin) && !isLoginUrl(url, origin)) setIslandOrigin(origin)
       editorDirty = false
+      setWakeUsable(false) // the new document reports it again
       clickRelay.reset() // the new document subscribes again and signals ready
     }
   })
@@ -350,13 +427,15 @@ function newWindow(origin: string, mode: 'local' | 'vps'): ShellWindow {
   const old = shell
   shell = next
   editorDirty = false
+  setWakeUsable(false) // the new window's page reports for its own server
   try {
     notifier?.closeAll() // they belong to the server just left
   } catch {
     // never block a server switch
   }
   clickRelay.reset()
-  if (old) island?.setOrigin(null) // the replaced window's server is left
+  if (old) setIslandOrigin(null) // the replaced window's server is left
+  popouts?.closeAll() // their server is left too
   old?.dispose() // after the new one exists, so the app never has zero windows
   return next
 }
@@ -368,7 +447,8 @@ function windowFor(origin: string, mode: 'local' | 'vps'): ShellWindow {
 
 // The shell's own pages (file:) work in any window: the picker and error pages never get zumibotDesktop.
 function showPage(name: 'picker' | 'error', leaveQuiet = name === 'picker'): void {
-  island?.setOrigin(null) // no server behind the window: the strip has nothing to show
+  setIslandOrigin(null) // no server behind the window: the strip has nothing to show
+  popouts?.closeAll() // nor behind a popout
   const had = !!shell && !shell.win.isDestroyed()
   const wasQuiet = quiet && leaveQuiet
   if (wasQuiet) endQuiet(false) // before newWindow, so a new window shows itself
@@ -538,6 +618,39 @@ function registerIpc(): void {
     fromApp(e) && shell && typeof url === 'string' && typeof name === 'string' ? openAttachment(url, name, shell.origin) : false
   )
 
+  // Chat popouts: the main window asks for one; a popout pins itself, sends the user back to the main window, opens
+  // attachments and recolours its window buttons. Nothing else reaches the shell from a popout.
+  ipcMain.on('desktop:openChatWindow', (e, raw: unknown) => {
+    const chatId = cleanChatId(raw)
+    if (fromAppMain(e) && shell && chatId) popouts?.open(shell.origin, chatId)
+  })
+  ipcMain.handle('popout:pin', (e, on: unknown): boolean => {
+    const p = fromPopout(e)
+    if (!p || typeof on !== 'boolean') return false
+    p.win.setAlwaysOnTop(on, 'floating')
+    return p.win.isAlwaysOnTop()
+  })
+  // The popout names an app path (another chat, Settings, a workflow run) or nothing: the main window comes here and,
+  // on the app page, the page moves there itself (through its unsaved-changes guard, as Back does).
+  ipcMain.on('popout:openMain', (e, raw: unknown) => {
+    const path = raw === null ? null : safeOpenPath(raw)
+    if (!fromPopout(e) || (raw !== null && path === null)) return
+    showMain('bring')
+    if (path && shell && !shell.win.isDestroyed() && shell.origin !== '' && isSameOrigin(shell.win.webContents.getURL(), shell.origin)) {
+      shell.win.webContents.send('desktop:openPath', path)
+    }
+  })
+  ipcMain.handle('popout:openAttachment', (e, url: unknown, name: unknown) => {
+    const p = fromPopout(e)
+    return p && typeof url === 'string' && typeof name === 'string' ? openAttachment(url, name, p.origin) : false
+  })
+  ipcMain.on('popout:titleBar', (e, color: unknown, symbols: unknown) => {
+    const p = fromPopout(e)
+    const c = cleanHexColor(color)
+    const s = cleanHexColor(symbols)
+    if (p && c && s) setPopoutTitleBar(p.win, c, s)
+  })
+
   // The island's Settings controls: the strip's agents per server and the login entry.
   ipcMain.handle('desktop:islandGet', (e): IslandSettings => {
     if (!fromAppMain(e) || !shell) throw new Error('Not allowed.')
@@ -552,12 +665,15 @@ function registerIpc(): void {
     if (agents === null) throw new Error('Invalid agents.')
     if (p['startAtLogin'] !== undefined && typeof p['startAtLogin'] !== 'boolean') throw new Error('Invalid start at login.')
     const startAtLogin = p['startAtLogin'] as boolean | undefined
+    if (p['liveListening'] !== undefined && typeof p['liveListening'] !== 'boolean') throw new Error('Invalid live listening.')
+    const liveListening = p['liveListening'] as boolean | undefined
     // null turns the shortcut off; a string must be a valid accelerator, whatever the page says.
     const hotkey = p['voiceHotkey'] === undefined ? undefined : p['voiceHotkey'] === null ? null : cleanHotkey(p['voiceHotkey'])
     if (hotkey === null && p['voiceHotkey'] !== null) throw new Error('Invalid shortcut.')
     const before = loadIslandPrefs(islandFile())
     let next = agents ? withAgents(before, origin, agents) : before
     if (startAtLogin !== undefined) next = { ...next, startAtLogin }
+    if (liveListening !== undefined) next = { ...next, liveListening }
     // A shortcut another app holds is not saved: the old one comes back and the result says so.
     if (hotkey !== undefined && hotkey !== before.voiceHotkey) {
       if (!voiceHotkey?.set(hotkey).ok) {
@@ -574,8 +690,16 @@ function registerIpc(): void {
       throw new Error('Could not save the island settings.')
     }
     if (next.startAtLogin !== before.startAtLogin) applyAutostart(next.startAtLogin)
+    if (next.liveListening !== before.liveListening) {
+      live?.setSetting(next.liveListening)
+      refreshTray()
+    }
     island?.agentsChanged()
     return islandSettings(origin)
+  })
+  ipcMain.on('desktop:wakeUsable', (e, usable: unknown) => {
+    if (!fromAppMain(e) || typeof usable !== 'boolean') return
+    setWakeUsable(usable)
   })
   ipcMain.on('desktop:islandRename', (e, from: unknown, to: unknown) => {
     if (!fromAppMain(e) || !shell) return
@@ -594,6 +718,20 @@ function registerIpc(): void {
   })
 }
 
+/** Packaged builds carry the engine and the model under resources (the installer puts them there); a dev run reads the repo's. */
+function wakeListenerOptions(): Omit<Parameters<typeof startWakeListener>[0], 'on'> {
+  const common = { pagePath: WAKE_PAGE, preload: join(__dirname, '../preload/index.js'), processPath: join(__dirname, 'wakeProcess.js') }
+  if (app.isPackaged) {
+    return { ...common, sherpaDir: join(process.resourcesPath, 'sherpa-onnx'), modelDir: join(process.resourcesPath, 'wake'), debug: false }
+  }
+  return {
+    ...common,
+    sherpaDir: dirname(require.resolve('sherpa-onnx/package.json')),
+    modelDir: join(app.getAppPath(), 'wake'),
+    debug: process.env['ZUMIBOT_WAKE_DEBUG'] === '1'
+  }
+}
+
 async function start(): Promise<void> {
   // macOS 13+ login items take no arguments, so --hidden never arrives there; the system says it started us instead.
   if (process.platform === 'darwin' && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin) quiet = true
@@ -602,18 +740,21 @@ async function start(): Promise<void> {
   Menu.setApplicationMenu(
     process.platform === 'darwin' ? Menu.buildFromTemplate(macMenuTemplate({ appName: app.name, quit: requestQuit })) : null
   )
-  // A remote page runs in this app: it gets the clipboard and, for dictation, the microphone, nothing else.
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) =>
+  // A remote page runs in this app: it gets the clipboard and, for dictation, the microphone, nothing else. The hidden wake
+  // page (a file: page of the shell's own) gets audio capture too, matched on its exact URL.
+  const wakeUrl = pathToFileURL(WAKE_PAGE).href
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) => {
+    const media = { mediaTypes: 'mediaTypes' in details ? details.mediaTypes : undefined }
     cb(
-      !!shell &&
-        isPermissionAllowed(permission, details.requestingUrl, shell.origin, {
-          mediaTypes: 'mediaTypes' in details ? details.mediaTypes : undefined
-        })
+      (!!shell && isPermissionAllowed(permission, details.requestingUrl, shell.origin, media)) ||
+        isWakeMediaAllowed(permission, details.requestingUrl, wakeUrl, media)
     )
-  )
+  })
+  // A file: page's requestingOrigin is a bare "file://", so the wake page is matched on the full requesting URL here.
   session.defaultSession.setPermissionCheckHandler(
     (_wc, permission, requestingOrigin, details) =>
-      !!shell && isPermissionAllowed(permission, requestingOrigin, shell.origin, { mediaType: details.mediaType })
+      (!!shell && isPermissionAllowed(permission, requestingOrigin, shell.origin, { mediaType: details.mediaType })) ||
+      isWakeMediaAllowed(permission, details.requestingUrl ?? '', wakeUrl, { mediaType: details.mediaType })
   )
   desktopDark = process.platform === 'linux' ? readPortalPrefersDark() : Promise.resolve(null)
   nativeTheme.themeSource = loadLastTheme(serverFile()) ?? 'system'
@@ -633,25 +774,19 @@ async function start(): Promise<void> {
     }
   })
   createNotifier()
+  popouts = createPopoutHost({
+    preload: join(__dirname, '../preload/index.js'),
+    stateFile: join(app.getPath('userData'), 'popout-state.json'),
+    zoomFile: join(app.getPath('userData'), 'zoom.json'),
+    anchor: () => (shell && !shell.win.isDestroyed() && shell.win.isVisible() && !shell.win.isMinimized() ? shell.win.getBounds() : null)
+  })
   registerIpc()
   island = createIslandHost({
     hitTest: process.platform === 'darwin' ? 'cursor' : 'shape',
     prefsFile: islandFile(),
     preload: join(__dirname, '../preload/index.js'),
     area: () => screen.getPrimaryDisplay().workArea,
-    openMain: (t) => {
-      showMain('bring') // the island is how the user stays where they work
-      // Only the app page listens; a picker or error page in the window has no one to tell.
-      if (
-        t.chatId &&
-        shell &&
-        !shell.win.isDestroyed() &&
-        shell.origin !== '' &&
-        isSameOrigin(shell.win.webContents.getURL(), shell.origin)
-      ) {
-        shell.win.webContents.send('desktop:islandOpen', t)
-      }
-    },
+    openMain: openMainAt,
     openAttachment,
     quitting: () => exiting
   })
@@ -659,12 +794,25 @@ async function start(): Promise<void> {
   voiceHotkey = createVoiceHotkey({
     register: (acc, cb) => globalShortcut.register(acc, cb),
     unregister: (acc) => globalShortcut.unregister(acc),
-    onPress: () => island?.voicePress()
+    onPress: () => {
+      live?.cancelCapture() // the shortcut during a wake capture cancels it; then it acts as ever (a wake-started talk stops)
+      island?.voicePress()
+    }
+  })
+  live = createLiveListening({
+    island,
+    listener: startWakeListener,
+    listenerOptions: wakeListenerOptions(),
+    power: powerMonitor,
+    platform: process.platform,
+    now: Date.now,
+    onStatus: (s) => console.log(`live listening: ${s}`) // a state name, never audio or text
   })
   const prefs = loadIslandPrefs(islandFile())
   if (!voiceHotkey.set(prefs.voiceHotkey).ok) console.error('the voice shortcut could not be registered; another app may hold it')
   applyAutostart(prefs.startAtLogin)
   createTray()
+  live.setSetting(prefs.liveListening) // starts only once a server is connected and its page reports wake support
   const saved = loadServerChoice(serverFile(), { allowLoopbackHttp: allowLoopbackHttp() })
   // `--switch-server` opens the picker instead of reconnecting (nothing is running yet, so nothing to guard).
   if (saved && !wantsSwitchServer(process.argv)) await connect(saved)
@@ -741,8 +889,11 @@ app.on('will-quit', (e) => {
   exiting = true
   voiceHotkey?.dispose()
   voiceHotkey = null
+  live?.dispose()
+  live = null
   island?.dispose()
   island = null
+  popouts?.closeAll()
   tray?.destroy()
   tray = null
   try {

@@ -74,12 +74,16 @@ import {
   disableWorkflows,
   mergeChatFiles,
   mergeChats,
+  mergeCoach,
   mergeDispatch,
   mergeItems,
   mergeSide,
   mergeTodos,
   mergeUsageRecords,
   mergeWorkflowMessages,
+  parseSyncArgs,
+  planPluginInstalls,
+  pluginSide,
   stopUnfinishedWorkflowRuns,
   sync,
   unionHistory
@@ -383,6 +387,125 @@ describe('mergeWorkflowMessages', () => {
   it('is stable: joining a result with itself changes nothing', () => {
     const f = mergeWorkflowMessages(mf([m('a'), m('b', { deletedAt: NOW - 10, updatedAt: NOW - 10 })], 2), mf([m('c')], 4), NOW)
     expect(mergeWorkflowMessages(f, structuredClone(f), NOW)).toEqual(f)
+  })
+})
+
+describe('mergeCoach', () => {
+  const NOW = 2_000_000_000_000
+  const DAY = 86_400_000
+  const p = (id: string, o: Record<string, unknown> = {}) => ({
+    id,
+    chatId: 'c',
+    chatTitle: 'T',
+    agent: 'a',
+    quote: 'q',
+    rule: `rule-${id}`,
+    target: 'agent',
+    scope: 'a',
+    createdAt: NOW - 1000,
+    status: 'pending',
+    updatedAt: NOW - 1000,
+    ...o
+  })
+  const cf = (proposals: unknown[], agents: Record<string, unknown> = {}) => ({ v: 1 as const, proposals, agents })
+  const ids = (f: { proposals: { id: string }[] }) => f.proposals.map((x) => x.id)
+
+  it('joins proposals by id, later updatedAt wins', () => {
+    const old = p('x', { rule: 'old', updatedAt: 5 })
+    const fresh = p('x', { rule: 'fresh', updatedAt: 9 })
+    expect(ids(mergeCoach(cf([p('a'), old]), cf([p('b'), fresh]), NOW))).toEqual(['a', 'x', 'b'])
+    expect(mergeCoach(cf([old]), cf([fresh]), NOW).proposals).toEqual([fresh])
+    expect(mergeCoach(cf([fresh]), cf([old]), NOW).proposals).toEqual([fresh])
+  })
+  it('a dismissal on one side survives a pending copy on the other', () => {
+    const pending = p('x', { updatedAt: 5 })
+    const dismissed = p('x', { status: 'dismissed', decidedAt: NOW - 500, updatedAt: NOW - 500 })
+    expect(mergeCoach(cf([pending]), cf([dismissed]), NOW).proposals).toEqual([dismissed])
+    expect(mergeCoach(cf([dismissed]), cf([pending]), NOW).proposals).toEqual([dismissed])
+  })
+  it('a tie goes to this PC', () => {
+    const pc = p('x', { rule: 'pc', updatedAt: 7 })
+    const vps = p('x', { rule: 'vps', updatedAt: 7 })
+    expect(mergeCoach(cf([pc]), cf([vps]), NOW).proposals).toEqual([pc])
+  })
+  it('agents entries take the later since', () => {
+    const f = mergeCoach(
+      cf([], { a: { on: true, since: 5 }, b: { on: false, since: 9 }, pc: { on: true, since: 1 } }),
+      cf([], { a: { on: false, since: 8 }, b: { on: true, since: 2 }, vps: { on: true, since: 3 } }),
+      NOW
+    )
+    expect(f.agents).toEqual({
+      a: { on: false, since: 8 },
+      b: { on: false, since: 9 },
+      pc: { on: true, since: 1 },
+      vps: { on: true, since: 3 }
+    })
+    // A tie goes to this PC.
+    expect(mergeCoach(cf([], { a: { on: true, since: 4 } }), cf([], { a: { on: false, since: 4 } }), NOW).agents).toEqual({
+      a: { on: true, since: 4 }
+    })
+  })
+  it('returns null when both sides are null', () => {
+    expect(mergeCoach(null, null, NOW)).toBeNull()
+  })
+  it('one side alone is kept', () => {
+    const f = cf([p('a')], { a: { on: true, since: 1 } })
+    expect(mergeCoach(f, null, NOW)).toEqual(f)
+    expect(mergeCoach(null, f, NOW)).toEqual(f)
+  })
+  it('drops unreadable entries, so NaN never reaches pruning', () => {
+    const f = mergeCoach(
+      cf(
+        [
+          p('ok'),
+          p('', {}),
+          { ...p('bad-up'), updatedAt: 'x' },
+          { ...p('bad-cr'), createdAt: null },
+          { ...p('bad-dec'), decidedAt: NaN },
+          null,
+          'junk'
+        ],
+        { good: { on: true, since: 1 }, bad: { on: 'yes', since: 1 }, nan: { on: true, since: NaN }, nul: null }
+      ),
+      cf([{ ...p('nan'), updatedAt: NaN }, p('ok2')]),
+      NOW
+    )
+    expect(ids(f)).toEqual(['ok', 'ok2'])
+    expect(f.agents).toEqual({ good: { on: true, since: 1 } })
+    expect(mergeCoach({ v: 1 }, { v: 1, proposals: 'x', agents: [] }, NOW)).toEqual(cf([]))
+  })
+  it('prunes like pruneCoach: old decided proposals go, Undo text goes past its window', () => {
+    const ancient = p('o', { status: 'dismissed', createdAt: 1, decidedAt: NOW - 91 * DAY, updatedAt: NOW - 91 * DAY })
+    const oldPending = p('pend', { createdAt: 1, updatedAt: 1 })
+    const applied = (at: number) =>
+      p('ap', {
+        status: 'applied',
+        decidedAt: at,
+        updatedAt: at,
+        applied: { target: 'agent', path: '/x', before: 'B', after: 'A', at }
+      })
+    const recent = mergeCoach(cf([applied(NOW - 1000)]), null, NOW)
+    expect(recent.proposals[0].applied).toMatchObject({ before: 'B', after: 'A' })
+    const stale = mergeCoach(cf([ancient, oldPending, applied(NOW - 2 * DAY)]), null, NOW)
+    expect(ids(stale)).toEqual(['pend', 'ap'])
+    expect(stale.proposals[1].applied).toEqual({ target: 'agent', path: '/x', at: NOW - 2 * DAY })
+  })
+  it('keeps the 300 newest decided proposals after the join', () => {
+    const a = Array.from({ length: 200 }, (_, i) => p(`a${i}`, { status: 'dismissed', createdAt: NOW - 1000 + i * 2, decidedAt: NOW - 10 }))
+    const b = Array.from({ length: 200 }, (_, i) =>
+      p(`b${i}`, { status: 'dismissed', createdAt: NOW - 1000 + i * 2 + 1, decidedAt: NOW - 10 })
+    )
+    const f = mergeCoach(cf(a), cf(b), NOW)
+    expect(f.proposals).toHaveLength(300)
+    expect(f.proposals.every((x: { createdAt: number }) => x.createdAt >= NOW - 1000 + 100)).toBe(true)
+  })
+  it('is stable: joining a result with itself changes nothing', () => {
+    const f = mergeCoach(
+      cf([p('a'), p('b', { status: 'dismissed', decidedAt: NOW - 10, updatedAt: NOW - 10 })], { x: { on: true, since: 2 } }),
+      cf([p('c')]),
+      NOW
+    )
+    expect(mergeCoach(f, structuredClone(f), NOW)).toEqual(f)
   })
 })
 
@@ -786,6 +909,19 @@ describe('mergeChats with versions', () => {
     for (const c of m.chats) expect(c).not.toHaveProperty('resume')
   })
 
+  it('mergeChats drops /later messages from every chat and counts each once, so no message goes twice', () => {
+    const f = files([u('x', 1)], [u('x', 1)])
+    const l = (id: string) => ({ id, at: 5000, text: 'check CI', createdAt: 1 })
+    const m = mergeChats(
+      [{ ...meta('c', 'T', 900), later: [l('a'), l('b')] }, meta('pc', 'P', 900)],
+      [{ ...meta('c', 'T', 100), later: [l('a')] }, { ...meta('vps', 'V', 900), later: [l('z')] }],
+      f.items,
+      f.versions
+    )
+    for (const c of m.chats) expect(c).not.toHaveProperty('later')
+    expect(m.droppedLater).toBe(3)
+  })
+
   it('both absent stays absent', () => {
     const f = files([u('x', 1)], [u('x', 1)])
     const m = mergeChats([meta('c', 'T', 900)], [meta('c', 'T', 100)], f.items, f.versions)
@@ -1180,13 +1316,15 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
   afterEach(() => rmSync(root, { recursive: true, force: true }))
 
   // ssh runs the remote command locally with HOME at the fake VPS; rsync runs for real with the host mapped to it.
-  function fakeRun(onRun?: (c: Call) => void) {
-    return async (cmd: string, args: string[], opts?: { input?: string }): Promise<Result> => {
+  // `path` is the fake commands' PATH: a test that must not find the developer's own claude passes a bare one.
+  function fakeRun(onRun?: (c: Call) => void, path = `${join(root, 'bin')}:${process.env.PATH}`) {
+    return async (cmd: string, args: string[], opts?: { input?: string; timeoutMs?: number }): Promise<Result> => {
       calls.push({ cmd, args, input: opts?.input })
       onRun?.({ cmd, args })
-      const env = { ...process.env, HOME: vps, PATH: `${join(root, 'bin')}:${process.env.PATH}` }
+      const env = { ...process.env, HOME: vps, PATH: path }
       let r
       if (cmd === 'ssh') r = spawnSync('bash', ['-c', args[args.length - 1]!], { env, encoding: 'utf8', input: opts?.input })
+      else if (cmd === 'bash') r = spawnSync('bash', args, { env: { ...env, HOME: pc }, encoding: 'utf8' })
       else {
         const local: string[] = []
         for (let i = 0; i < args.length; i++) {
@@ -1204,10 +1342,12 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     }
   }
 
-  const go = (run = fakeRun(), alive = () => false, extra: Record<string, string> = {}) => {
+  // chats defaults to the full sync here, which every test written before the plain mode describes.
+  const go = (run = fakeRun(), alive = () => false, extra: Record<string, string> = {}, chats = true) => {
     let t = 0
     return sync({
       env: { VPS_HOST: 'vps.example', VPS_USER: 'bot', VPS_DIR: join(vps, 'zumibot'), HOME: pc, ...extra },
+      chats,
       run,
       alive,
       log: (m: string) => logs.push(m),
@@ -1619,6 +1759,40 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     expect(push.args.some((a) => a.endsWith('workflow-messages.json'))).toBe(true)
   })
 
+  it('joins coach.json by proposal id, writes it 0600 and uploads it', async () => {
+    const T = 1_800_000_000_000
+    const cp = (id: string, o: Record<string, unknown> = {}) => ({
+      id,
+      chatId: 'c',
+      chatTitle: 'T',
+      agent: 'a',
+      quote: 'q',
+      rule: id,
+      target: 'agent',
+      scope: 'a',
+      createdAt: T - 5000,
+      status: 'pending',
+      updatedAt: T - 5000,
+      ...o
+    })
+    write(data(pc, 'coach.json'), { v: 1, proposals: [cp('pc-only'), cp('both')], agents: { a: { on: true, since: 1 } } })
+    write(data(vps, 'coach.json'), {
+      v: 1,
+      proposals: [cp('vps-only'), cp('both', { status: 'dismissed', decidedAt: T - 1000, updatedAt: T - 1000 })],
+      agents: { a: { on: false, since: 2 } }
+    })
+    expect(await go()).toBe(0)
+    for (const home of [pc, vps]) {
+      const f = read(data(home, 'coach.json'))
+      expect(f.proposals.map((x: { id: string }) => x.id)).toEqual(['pc-only', 'both', 'vps-only'])
+      expect(f.proposals[1].status).toBe('dismissed')
+      expect(f.agents).toEqual({ a: { on: false, since: 2 } })
+    }
+    if (process.platform !== 'win32') expect(statSync(data(pc, 'coach.json')).mode & 0o777).toBe(0o600)
+    const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!
+    expect(push.args.some((a) => a.endsWith('coach.json'))).toBe(true)
+  })
+
   it("joins the user's own to-do list (todos.json) by item id, writes it 0600 and uploads it", async () => {
     const td = (id: string, updatedAt: number, done: unknown = null) => ({
       id,
@@ -1675,6 +1849,107 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
     write(join(vps, 'busy'), '2\n')
     expect(await go()).toBe(1)
     expect(logs).toContain('2 replies running on the VPS. Sync again once they finish.')
+    expect(calls.every((c) => c.cmd === 'ssh')).toBe(true)
+  })
+
+  it('plain sync merges agents, skills, memory and CLAUDE.md, and nothing of chats', async () => {
+    write(join(pc, '.claude/agent-memory/a/m.md'), 'pc mem')
+    write(join(vps, '.claude/CLAUDE.md'), 'vps rules')
+    const pcChats = readFileSync(data(pc, 'chats.json'), 'utf8')
+    const vpsChats = readFileSync(data(vps, 'chats.json'), 'utf8')
+    expect(await go(fakeRun(), () => false, {}, false)).toBe(0)
+    for (const home of [pc, vps]) {
+      expect(existsSync(join(home, '.claude/agents/pc-agent.md')) && existsSync(join(home, '.claude/agents/vps-agent.md'))).toBe(true)
+      expect(readFileSync(join(home, '.claude/agent-memory/a/m.md'), 'utf8')).toBe('pc mem')
+      expect(readFileSync(join(home, '.claude/CLAUDE.md'), 'utf8')).toBe('vps rules')
+    }
+    expect(readFileSync(join(pc, '.claude/projects/p/s.jsonl'), 'utf8')).toBe('old')
+    expect(readFileSync(join(pc, '.claude/history.jsonl'), 'utf8')).toBe('{"timestamp":2}\n')
+    expect(readFileSync(data(pc, 'chats.json'), 'utf8')).toBe(pcChats)
+    expect(readFileSync(data(vps, 'chats.json'), 'utf8')).toBe(vpsChats)
+    expect(existsSync(join(vps, 'systemctl.log'))).toBe(false)
+    expect(calls.some((c) => c.args.some((a) => a.includes('zumibot-server') || a.includes('.local/share/zumibot')))).toBe(false)
+    expect(logs.at(-1)).toMatch(/^Synced agents, skills, agent memory and plugins\. Backups: /)
+    const bk = /Backups: (\S+) \(this PC\)/.exec(logs.at(-1)!)![1]!
+    expect(existsSync(join(bk, 'agents/pc-agent.md'))).toBe(true)
+    expect(existsSync(join(bk, 'zumibot-data'))).toBe(false)
+  })
+
+  const pcPlugins = (plugins: Record<string, boolean>) => {
+    write(join(pc, '.claude/plugins/installed_plugins.json'), {
+      version: 2,
+      plugins: Object.fromEntries(Object.keys(plugins).map((id) => [id, [{ scope: 'user' }]]))
+    })
+    write(join(pc, '.claude/plugins/known_marketplaces.json'), { m: { source: { source: 'github', repo: 'o/m' } } })
+    write(join(pc, '.claude/settings.json'), { enabledPlugins: plugins })
+  }
+
+  it('installs plugins that are on, logs failures, and still succeeds', async () => {
+    pcPlugins({ 'a@m': true, 'fail@m': true })
+    write(
+      join(root, 'bin/claude'),
+      `#!/bin/sh\nprintf '%s %s\\n' "$HOME" "$*" >> ${join(root, 'claude.log')}\ncase "$*" in *fail@*) echo 'Plugin needs approval' >&2; exit 1;; esac\n`
+    )
+    chmodSync(join(root, 'bin/claude'), 0o755)
+    expect(await go(fakeRun(), () => false, {}, false)).toBe(0)
+    expect(readFileSync(join(root, 'claude.log'), 'utf8').split('\n').filter(Boolean)).toEqual([
+      `${vps} plugin marketplace add o/m`,
+      `${vps} plugin install a@m`,
+      `${vps} plugin install fail@m`
+    ])
+    expect(logs).toContain('Installed plugin a@m on the VPS.')
+    expect(logs).toContain(
+      'Plugin fail@m could not be installed on the VPS: Plugin needs approval. To add it there: claude plugin install fail@m'
+    )
+    expect(calls.some((c) => c.args.join(' ').includes(' -y'))).toBe(false)
+  })
+
+  // An unreadable list is not an empty one: installing there could turn on a plugin the user turned off.
+  it('installs nothing on a side whose plugin list cannot be read', async () => {
+    pcPlugins({ 'a@m': true })
+    write(join(vps, '.claude/plugins/installed_plugins.json'), '{"version": 2, "plugins": {')
+    write(join(root, 'bin/claude'), `#!/bin/sh\nprintf '%s %s\\n' "$HOME" "$*" >> ${join(root, 'claude.log')}\n`)
+    chmodSync(join(root, 'bin/claude'), 0o755)
+    expect(await go(fakeRun(), () => false, {}, false)).toBe(0)
+    expect(existsSync(join(root, 'claude.log'))).toBe(false)
+    expect(logs).toContain('Plugins were not installed on the VPS: its plugin list could not be read.')
+  })
+
+  it('installs nothing on the VPS when reading its plugin files fails', async () => {
+    pcPlugins({ 'a@m': true })
+    write(join(root, 'bin/claude'), `#!/bin/sh\nprintf '%s %s\\n' "$HOME" "$*" >> ${join(root, 'claude.log')}\n`)
+    chmodSync(join(root, 'bin/claude'), 0o755)
+    const base = fakeRun()
+    const failRead = async (cmd: string, args: string[], opts?: { input?: string; timeoutMs?: number }) =>
+      cmd === 'ssh' && args.at(-1)!.includes('--zumibot-sync-file--')
+        ? { code: 255, stdout: '', stderr: 'Connection reset' }
+        : base(cmd, args, opts)
+    expect(await go(failRead, () => false, {}, false)).toBe(0)
+    expect(existsSync(join(root, 'claude.log'))).toBe(false)
+    expect(logs).toContain('Plugins were not installed on the VPS: its plugin list could not be read.')
+  })
+
+  // A bare PATH, so the developer's own claude (often in ~/.local/bin) is never found or run.
+  it('a side with no claude logs each plugin it could not install and still succeeds', async () => {
+    pcPlugins({ 'a@m': true })
+    expect(await go(fakeRun(undefined, `${join(root, 'bin')}:/usr/bin:/bin`), () => false, {}, false)).toBe(0)
+    expect(logs.some((l) => l.startsWith('Plugin a@m could not be installed on the VPS: '))).toBe(true)
+    expect(existsSync(join(root, 'claude.log'))).toBe(false)
+  })
+
+  it('plain sync runs while ZumiBot runs on this PC and a reply runs on the VPS', async () => {
+    write(data(pc, 'server.lock'), '4242 1')
+    write(join(vps, 'busy'), '2\n')
+    expect(await go(fakeRun(), () => true, {}, false)).toBe(0)
+  })
+
+  // A sync.env carried over from ClaudeBot still named ~/claudebot, so the shell's bare "No such file" was all it said.
+  it('names VPS_DIR when no server is installed there, before touching anything', async () => {
+    const dir = join(vps, 'claudebot')
+    expect(await go(fakeRun(), () => false, { VPS_DIR: dir })).toBe(1)
+    expect(logs).toContain(
+      `No ZumiBot server at ${dir} on the VPS. Set VPS_DIR to the folder it is installed in (the installer's default is /home/bot/zumibot).`
+    )
     expect(calls.every((c) => c.cmd === 'ssh')).toBe(true)
   })
 
@@ -1922,7 +2197,8 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
         expect((read(data(home, 'vault.json')) as VFile).items.map((i) => i.id).sort()).toEqual(['late', 'p', 'v'])
     })
 
-    it('reads the VPS key from VPS_VAULT_KEY_FILE and refuses an unsafe one', async () => {
+    // Five whole syncs in one test: about a second each, so the 5 s default fails on a loaded machine.
+    it('reads the VPS key from VPS_VAULT_KEY_FILE and refuses an unsafe one', { timeout: 20_000 }, async () => {
       const K = randomBytes(32)
       write(join(vps, 'keys/vault.key'), `${K.toString('base64')}\n`)
       write(data(vps, 'vault.json'), vFile(K, [vLive(K, 'v', 1)]))
@@ -2558,6 +2834,93 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
   })
 })
 
+describe('planPluginInstalls', () => {
+  const side = (o: { installed?: object; marketplaces?: object; enabled?: object }) =>
+    pluginSide({
+      installed: JSON.stringify({ version: 2, plugins: o.installed ?? {} }),
+      marketplaces: JSON.stringify(o.marketplaces ?? {}),
+      settings: JSON.stringify({ enabledPlugins: o.enabled ?? {}, env: { SECRET: 'x' } })
+    })
+  const user = [{ scope: 'user' }]
+  const gh = { m: { source: { source: 'github', repo: 'o/m' } } }
+
+  it('installs an on plugin on the side that lacks it, adding its marketplace once', () => {
+    const pc = side({ installed: { 'a@m': user, 'b@m': user }, marketplaces: gh, enabled: { 'a@m': true, 'b@m': true } })
+    expect(planPluginInstalls(pc, side({})).installs).toEqual([
+      { id: 'a@m', to: 'vps', addMarketplace: 'o/m' },
+      { id: 'b@m', to: 'vps', addMarketplace: null }
+    ])
+  })
+  it('never copies an off plugin or one with no enabledPlugins entry', () => {
+    const pc = side({ installed: { 'a@m': user, 'b@m': user }, marketplaces: gh, enabled: { 'a@m': false } })
+    expect(planPluginInstalls(pc, side({}))).toEqual({ installs: [], skipped: [] })
+  })
+  it('counts a project-scope install on the target as installed', () => {
+    const pc = side({ installed: { 'a@m': user }, marketplaces: gh, enabled: { 'a@m': true } })
+    const vps = side({ installed: { 'a@m': [{ scope: 'project', projectPath: '/x' }] } })
+    expect(planPluginInstalls(pc, vps).installs).toEqual([])
+  })
+  it('skips project-only, unknown-marketplace, folder-source and unsafe ids with a reason', () => {
+    const pc = side({
+      installed: { 'p@m': [{ scope: 'project' }], 'u@builtin': user, 'd@local': user, 'x;rm@m': user },
+      marketplaces: { ...gh, local: { source: { source: 'directory', path: '/home/me/m' } } },
+      enabled: { 'p@m': true, 'u@builtin': true, 'd@local': true, 'x;rm@m': true }
+    })
+    expect(planPluginInstalls(pc, side({})).skipped).toEqual([
+      { id: 'p@m', to: 'vps', reason: 'it is installed for one project only' },
+      { id: 'u@builtin', to: 'vps', reason: 'its marketplace is not on record' },
+      { id: 'd@local', to: 'vps', reason: 'its marketplace is a folder on the other machine' },
+      { id: 'x;rm@m', to: 'vps', reason: 'its name has characters sync does not pass on' }
+    ])
+  })
+  // A leading '-' would reach claude as a flag (-y accepts a plugin's own command); '..' or userinfo is not a plain source.
+  it('refuses ids and sources a command line could misread', () => {
+    const pc = side({
+      installed: { '-y@m': user, 'a@-m': user, 'r@dash': user, 'd@dots': user, 't@tok': user },
+      marketplaces: {
+        ...gh,
+        '-m': { source: { source: 'github', repo: 'o/m' } },
+        dash: { source: { source: 'github', repo: '-x/m' } },
+        dots: { source: { source: 'github', repo: 'o/..' } },
+        tok: { source: { source: 'git', url: 'https://user:token@example.com/m.git' } }
+      },
+      enabled: { '-y@m': true, 'a@-m': true, 'r@dash': true, 'd@dots': true, 't@tok': true }
+    })
+    expect(planPluginInstalls(pc, side({}))).toEqual({
+      installs: [],
+      skipped: [
+        { id: '-y@m', to: 'vps', reason: 'its name has characters sync does not pass on' },
+        { id: 'a@-m', to: 'vps', reason: 'its name has characters sync does not pass on' },
+        { id: 'r@dash', to: 'vps', reason: 'its marketplace source has characters sync does not pass on' },
+        { id: 'd@dots', to: 'vps', reason: 'its marketplace source has characters sync does not pass on' },
+        { id: 't@tok', to: 'vps', reason: 'its marketplace source has characters sync does not pass on' }
+      ]
+    })
+  })
+  it('still installs from a plain git URL', () => {
+    const pc = side({
+      installed: { 'codex@openai-codex': user },
+      marketplaces: { 'openai-codex': { source: { source: 'git', url: 'https://github.com/openai/codex-plugin-cc.git' } } },
+      enabled: { 'codex@openai-codex': true }
+    })
+    expect(planPluginInstalls(pc, side({})).installs).toEqual([
+      { id: 'codex@openai-codex', to: 'vps', addMarketplace: 'https://github.com/openai/codex-plugin-cc.git' }
+    ])
+  })
+  it('reads bad JSON as empty and takes only enabledPlugins from settings', () => {
+    const s = pluginSide({ installed: '{', marketplaces: '', settings: '{"enabledPlugins":{"a@m":true},"env":{"K":"v"}}' })
+    expect(s).toEqual({ installed: {}, marketplaces: {}, enabled: { 'a@m': true } })
+  })
+  it('installs both ways', () => {
+    const pc = side({ installed: { 'a@m': user }, marketplaces: gh, enabled: { 'a@m': true } })
+    const vps = side({ installed: { 'b@m': user }, marketplaces: gh, enabled: { 'b@m': true } })
+    expect(planPluginInstalls(pc, vps).installs).toEqual([
+      { id: 'a@m', to: 'vps', addMarketplace: null },
+      { id: 'b@m', to: 'local', addMarketplace: null }
+    ])
+  })
+})
+
 describe('sync helpers', () => {
   // The sync sends the vault key to ssh this way, never in argv.
   it('realRun feeds input to stdin, and closes stdin without it', async () => {
@@ -2575,5 +2938,20 @@ describe('sync helpers', () => {
       VPS_USER: 'b c',
       VPS_DIR: '/x'
     })
+  })
+
+  it('parseSyncArgs picks the mode and refuses anything else', () => {
+    expect(parseSyncArgs([])).toEqual({ chats: false })
+    expect(parseSyncArgs(['--with-chats'])).toEqual({ chats: true })
+    expect(parseSyncArgs(['--chats'])).toBeNull()
+    expect(parseSyncArgs(['--with-chats', 'x'])).toBeNull()
+  })
+
+  it('realRun stops a command that runs past timeoutMs', async () => {
+    const t = Date.now()
+    const r = await realRun('sleep', ['5'], { timeoutMs: 50 })
+    expect(r.code).toBe(124)
+    expect(r.stderr).toContain('timed out')
+    expect(Date.now() - t).toBeLessThan(2000)
   })
 })

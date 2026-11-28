@@ -33,6 +33,8 @@ describe('studioCards', () => {
       memory: false,
       desktop: false,
       browser: false,
+      coach: true,
+      recall: false,
       acp: true,
       agui: false,
       instructionsNote: null
@@ -48,6 +50,8 @@ describe('studioCards', () => {
       memory: true,
       desktop: true,
       browser: true,
+      coach: true,
+      recall: true,
       acp: false,
       agui: false,
       instructionsNote: null
@@ -62,6 +66,12 @@ describe('studioCards', () => {
       desktop: false,
       acp: false
     })
+  })
+  it('studioCards shows coach for claude, codex and acp, not ag-ui', () => {
+    expect(studioCards('claude').coach).toBe(true)
+    expect(studioCards('codex').coach).toBe(true)
+    expect(studioCards('acp').coach).toBe(true)
+    expect(studioCards('ag-ui').coach).toBe(false)
   })
   it('reads the caps, not the name', () => {
     const allOn = () => ({ ...engineCaps('claude') })
