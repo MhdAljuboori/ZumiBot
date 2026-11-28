@@ -7,6 +7,7 @@ import { stepChoiceFor, type ApprovalReply } from '../state/approvals'
 import { entryHeader, waitedText, type InboxAnswer, type WaitingEntry } from '../state/inbox'
 import { findAgent, missingAgent } from '../state/groupChat'
 import { DesktopShowContext } from '../useAgentDesktop'
+import { ForeignContent } from './Markdown'
 import { ApprovalCard } from './ApprovalCard'
 import { BotIcon } from './BotIcon'
 import { PlanCard } from './PlanCard'
@@ -34,10 +35,25 @@ interface Props {
   onShowDesktop: (agent: string, point: Point | null) => void
   /** A handoff's Open Desktop / Open Browser: the chat opens with the view on its card. */
   onOpenLive: () => void
+  /** Another server's card in home's Inbox: that server's label, shown as a chip. Unset for this server's own. */
+  server?: string
 }
 
 /** One thing waiting on the user: who asks, where and how long, then today's card for it, answered in place. */
-export function InboxCard({ entry, held, chats, agents, now, chatRunning, error, onAnswer, onOpen, onShowDesktop, onOpenLive }: Props) {
+export function InboxCard({
+  entry,
+  held,
+  chats,
+  agents,
+  now,
+  chatRunning,
+  error,
+  onAnswer,
+  onOpen,
+  onShowDesktop,
+  onOpenLive,
+  server
+}: Props) {
   const head = entryHeader(entry, chats, agents)
   const chat = entry.kind === 'workflow' || entry.kind === 'todo' ? undefined : chats.find((c) => c.id === entry.chatId)
   const agentName = head.who
@@ -52,6 +68,11 @@ export function InboxCard({ entry, held, chats, agents, now, chatRunning, error,
         ) : (
           <span className="inbox-av" aria-hidden="true">
             ⇄
+          </span>
+        )}
+        {server !== undefined && (
+          <span className="inbox-server" data-testid="inbox-server">
+            {server}
           </span>
         )}
         <span className="inbox-card-where">
@@ -73,14 +94,17 @@ export function InboxCard({ entry, held, chats, agents, now, chatRunning, error,
           {head.link === 'run' ? 'Open run →' : head.link === 'todo' ? 'Open to-do →' : 'Open chat →'}
         </button>
       </header>
-      <CardBody
-        entry={entry}
-        chat={chat}
-        chatRunning={chatRunning}
-        onAnswer={onAnswer}
-        onShowDesktop={onShowDesktop}
-        onOpenLive={onOpenLive}
-      />
+      {/* Another server's text: no images, no in-app links (see ForeignContent). */}
+      <ForeignContent.Provider value={server !== undefined}>
+        <CardBody
+          entry={entry}
+          chat={chat}
+          chatRunning={chatRunning}
+          onAnswer={onAnswer}
+          onShowDesktop={onShowDesktop}
+          onOpenLive={onOpenLive}
+        />
+      </ForeignContent.Provider>
       {error !== null && (
         <p className="inbox-error" data-testid="inbox-error" role="alert">
           {error}

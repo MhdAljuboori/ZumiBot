@@ -8,6 +8,7 @@ import type { Routine, RoutinesSnapshot } from '@zumibot/shared/routines'
 import { groupKey, type SidebarSection } from '@zumibot/shared/sidebarLayout'
 import type { DesktopTarget } from '@zumibot/shared/desktop'
 import type { IslandLayout } from '@zumibot/shared/island'
+import type { FleetOpenTarget } from '@zumibot/shared/fleet'
 import {
   isAccent,
   isGroup,
@@ -54,6 +55,8 @@ import { InboxWaiting } from './components/InboxWaiting'
 import { useInboxMessages, useMarkInboxSeen } from './net/useInboxMessages'
 import { useWorkflowApprovals } from './net/useWorkflowApprovals'
 import { useInboxHolds } from './useInboxHolds'
+import { useFleet } from './useFleet'
+import { answerPayload, buildReport, inboxCount, mergeForeign, type ForeignOrigin } from './state/fleet'
 import {
   answeredLine,
   anyNewMessage,
@@ -2063,7 +2066,6 @@ export default function App() {
       }),
     [chats, approvals, chatViews, workflowApprovals, board.board]
   )
-  const inboxWaitingCount = inboxEntries.length
   const inboxHolds = useInboxHolds()
   // A desktop or browser the Inbox asked to open in the chat it moves to (see the effect after the live views).
   const [liveAsk, setLiveAsk] = useState<LiveAsk | null>(null)
@@ -2399,6 +2401,55 @@ export default function App() {
       })
     }
     return Promise.reject(new Error('This answer does not fit its card'))
+  }
+
+  // The fleet view (a desktop shell with several servers): this page reports its waiting items, answers and opens what
+  // home's page sends it, and on home every other server's items join its Inbox. Without the bridge none of it runs.
+  const fleet = api.desktop?.fleet
+  const fleetReport = useMemo(() => {
+    if (!fleet || !chatsLoaded) return null
+    const listed = liveChats(chats)
+    return buildReport({
+      entries: inboxEntries,
+      chats,
+      agents,
+      unread: anyUnread(listedChats(listed, agents)),
+      running: listed.some((c) => c.inFlight),
+      newMessages: anyNewMessage(inbox.data)
+    })
+  }, [fleet, chatsLoaded, inboxEntries, chats, agents, inbox.data])
+  // What another server asked this one to open, as the island's requests are opened.
+  const openFromFleet = (t: FleetOpenTarget): void => {
+    switch (t.kind) {
+      case 'chat': {
+        const ask = islandOpenAsk(t.target)
+        if (ask) islandOpen.current(ask.chatId, ask.live)
+        return
+      }
+      case 'run':
+        return openWorkflowRun(t.workflowId, t.runId)
+      case 'todo':
+        return openTodoFromInbox(t.todoId)
+      case 'inbox':
+        return openInbox()
+    }
+  }
+  const { others, serverCount } = useFleet({
+    fleet,
+    report: fleetReport,
+    ownEntries: inboxEntries,
+    send: sendInboxAnswer,
+    open: openFromFleet
+  })
+  // Only home is sent the others, so every other page merges nothing and counts as before.
+  const merged = useMemo(() => mergeForeign(inboxEntries, others), [inboxEntries, others])
+  const inboxWaitingCount = inboxCount(merged)
+  // A foreign card's answer goes to its own server, which checks it against its own entries and answers there.
+  const answerForeign = (origin: ForeignOrigin, a: InboxAnswer): Promise<void> => {
+    if (!fleet) return Promise.reject(new Error('Not allowed.'))
+    return fleet.answer(origin.serverId, origin.key, answerPayload(a)).then((r) => {
+      if (!r.ok) throw new Error(r.error)
+    })
   }
 
   const routinesWaiting = anyWaiting(routines)
@@ -2834,6 +2885,7 @@ export default function App() {
                         }}
                         editorHandle={editorHandle}
                         onSection={(s) => openSettings(s)}
+                        serverCount={serverCount}
                       />
                     ) : inboxPage !== null ? (
                       <InboxPage
@@ -2843,12 +2895,19 @@ export default function App() {
                         newCount={inboxNewCount}
                         waiting={
                           <InboxWaiting
-                            entries={inboxEntries}
+                            entries={merged.entries}
                             chats={chats}
                             agents={agents}
                             lines={inboxHolds.lines}
                             errors={inboxHolds.errors}
-                            onAnswer={(e, a) => inboxHolds.hold(answeredLine(e, a, chats), sendInboxAnswer(e, a))}
+                            origins={merged.origins}
+                            foreignLines={merged.lines}
+                            onAnswer={(e, a) => {
+                              const origin = merged.origins.get(e.key)
+                              if (origin) inboxHolds.hold(answeredLine(e, a, origin.chats), answerForeign(origin, a))
+                              else inboxHolds.hold(answeredLine(e, a, chats), sendInboxAnswer(e, a))
+                            }}
+                            onOpenForeign={(serverId, t) => fleet?.open(serverId, t)}
                             onOpenChat={(chatId) => openFromInbox(chatId, null)}
                             onOpenRun={openWorkflowRun}
                             onOpenTodo={openTodoFromInbox}

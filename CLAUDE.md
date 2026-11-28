@@ -1,7 +1,5 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 ZumiBot is a UI for chatting with Claude Code agents (`~/.claude/agents/*.md`), alone or in group chats. It runs as a Node server reached from a browser (VPS mode, behind a reverse proxy) or from a thin Electron shell (Local mode, which starts the same server on the PC).
 
 ## Commands
@@ -51,7 +49,7 @@ E2E suites, probes and the Codex smoke run: [docs/architecture/e2e.md](docs/arch
 
 ## Docs by area
 
-Feature detail lives in `docs/architecture/`, one doc per area. Before changing an area, read its doc; a folder that belongs to one area has a `CLAUDE.md` pointing to it. When a change lands, update that doc in the same change. A new area gets a new doc, an index line here, and a pointer `CLAUDE.md` if it has a folder of its own. Never put feature detail in this file: it stays under 16 KB, and `zumi-bot-server/shared/tests/repoDocs.test.ts` fails past that. Frontend files have no pointers: match the area by name prefix (`Workflow*`, `Routine*`, `Vault*`, `Todo*`, `Inbox*`, `Island*`), or run `grep -l <FileName> docs/architecture/*.md`.
+Feature detail lives in `docs/architecture/`, one doc per area. Before changing an area, read its doc; a folder that belongs to one area has a `CLAUDE.md` pointing to it. When a change lands, update that doc in the same change. A new area gets a new doc, an index line here, and a pointer `CLAUDE.md` if it has a folder of its own. Never put feature detail in this file: `zumi-bot-server/shared/tests/repoDocs.test.ts` fails it past 16 KB. Frontend files have no pointers: match the area by name prefix (`Workflow*`, `Routine*`, `Vault*`, `Todo*`, `Inbox*`, `Island*`), or run `grep -l <FileName> docs/architecture/*.md`.
 
 - [Engines](docs/architecture/engines.md): `core/engines/`, `shared/src/engine.ts`
 - [Protocol engines](docs/architecture/protocol-engines.md): ACP and AG-UI, `core/acp/`, `core/agui/`
@@ -106,11 +104,12 @@ Feature detail lives in `docs/architecture/`, one doc per area. Before changing 
 - [Servers, plugins, skills and hooks](docs/architecture/extensions.md): `core/extensions/`, `shared/src/extensions.ts`, `ExtensionsSettings.tsx`, `AgentLoadout.tsx`, `AgentOwnExtensions.tsx`, `state/extensions*.ts`, `extensionForms.ts`, `agentLoadout.ts`
 - [Auth](docs/architecture/auth.md): `backend/src/auth/`
 - [Data folder](docs/architecture/data.md): `ZUMIBOT_DATA_DIR`, any new file in the data dir
+- [Fleet view](docs/architecture/fleet.md): fleetRelay.ts, fleetAnswer.ts, railState.ts, serverView.ts, shared/src/fleet.ts, state/fleet.ts, useFleet.ts
 - [Desktop shell, island and tray](docs/architecture/desktop-shell.md): `zumi-bot-desktop/src/`, `IslandView.tsx`, `state/island*.ts`, `IslandSettings.tsx`
 
 ## Testing notes
 
-- All vitest projects use the `node` environment. Frontend tests cover only the pure modules in `src/state/` and `src/net/` (there are no component/DOM tests), so keep logic out of components where you can.
+- All vitest projects use the `node` environment. Frontend tests cover only the pure modules in `src/state/` and `src/net/`, so keep logic out of components where you can.
 - The backend's HTTP/WebSocket tests use `tests/http/helpers.ts`. The frontend's socket tests use `tests/net/fakeSocket.ts`.
 
 ## Conventions

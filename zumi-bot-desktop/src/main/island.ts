@@ -255,7 +255,7 @@ export function createIslandHost(d: IslandDeps): IslandHost {
     bounds = null
     w.setAlwaysOnTop(true, 'floating')
     w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-    lockToOrigin(w, o)
+    lockToOrigin(w.webContents, o, () => w)
     if (d.hitTest === 'cursor') {
       w.setIgnoreMouseEvents(true, { forward: true })
       ignoring = true

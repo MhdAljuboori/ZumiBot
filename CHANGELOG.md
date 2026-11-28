@@ -2,6 +2,10 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.1.5 — 2026-11-29
+
+- The desktop app can now keep several servers, such as this PC, a VPS and a Mac, open in one window. A server rail on the left switches between them with a click or Ctrl+1 to Ctrl+9 (Cmd on a Mac), shows what waits, replies or is new on each, and the first server in the list is home: its Inbox also shows what waits on the other servers, so you answer them there. With one server the window looks as before, except that a Local view that fails to load now retries on its own.
+
 ## v0.1.4 — 2026-11-27
 
 - A message you send into a running reply now gets its own short line confirming it, such as "Got it, I'll get only the unread notifications.", right under your message, so you see the agent took it before it carries on.
