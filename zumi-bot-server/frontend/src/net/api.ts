@@ -120,6 +120,7 @@ export function createApi(
     },
     attachments: {
       stageBytes: (name, bytes) => uploadFile(o.fetch, name, bytes),
+      stageRef: (ref) => call('attachments:stageRef', ref),
       discard: (id) => call('attachments:discard', id),
       // A file the server no longer has answers 404: false, so the UI shows "File missing". The desktop shell opens it natively, the browser in a tab.
       open: async (chatId, id, name) => {

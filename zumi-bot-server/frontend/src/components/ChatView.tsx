@@ -35,6 +35,8 @@ import { offersRunWorkflow, type SendNotice } from '../state/sendNotices'
 import { routeSend } from '../state/sideQuestions'
 import { askableAgents } from '../state/agentAsk'
 import { displayName } from '@zumibot/shared/frontmatter'
+import type { RefTarget } from '@zumibot/shared/refs'
+import type { TodoItem } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatMeta, GitStatus, GroupInfo } from '@zumibot/shared/types'
 import { BotIcon } from './BotIcon'
 import { Caret } from './Caret'
@@ -96,6 +98,10 @@ interface Props {
   claudeFound: boolean
   /** The workflows `/run-workflow ` lists in the box. */
   workflows: readonly { id: string; name: string }[]
+  /** What the box's `#` lists: every chat and board card. */
+  refs: { chats: readonly ChatMeta[]; cards: readonly TodoItem[] }
+  /** A `#` pick: stages the chat's or card's snapshot as a file in this chat's draft. */
+  onAddRef: (ref: RefTarget, title: string) => void
   /** What Codex reports here; undefined until it answers. A Codex chat's composer waits on codex, never on claude. */
   codexInfo?: CodexInfo
   /** The socket is down: sending waits for the reconnect. */
@@ -310,6 +316,8 @@ export function ChatView({
   toolsOpen,
   claudeFound,
   workflows,
+  refs,
+  onAddRef,
   codexInfo,
   offline,
   onDraftChange,
@@ -495,6 +503,8 @@ export function ChatView({
   // moderator's (Claude); its controls follow its members' engines (chatCaps).
   const engine = chatEngine(chat, agents)
   const caps = chatCaps(chat, agents)
+  // The `#` list is off in the island, and in an AG-UI chat (it takes no attachments).
+  const composerRefs = compact || engine === 'ag-ui' ? undefined : { ...refs, current: chat.id }
   // The chat's own CLI: codex for a Codex chat, claude for every other.
   const missingCli = cliMissing(engine, claudeFound, codexInfo)
   const cliFound = missingCli === null
@@ -690,6 +700,9 @@ export function ChatView({
           runWorkflow={offersRunWorkflow({ compact })}
           workflows={workflows}
           noRunWorkflow={compact ? ISLAND_RUN_WORKFLOW_NOTICE : undefined}
+          refs={composerRefs}
+          refAgents={agents}
+          onAddRef={onAddRef}
           onDraftChange={onDraftChange}
           onSend={send}
           files={files}
@@ -748,6 +761,9 @@ export function ChatView({
         runWorkflow={offersRunWorkflow({ compact })}
         workflows={workflows}
         noRunWorkflow={compact ? ISLAND_RUN_WORKFLOW_NOTICE : undefined}
+        refs={composerRefs}
+        refAgents={agents}
+        onAddRef={onAddRef}
         onDraftChange={onDraftChange}
         onSend={send}
         files={files}

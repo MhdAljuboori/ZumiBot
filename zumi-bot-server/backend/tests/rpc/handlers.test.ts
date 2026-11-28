@@ -496,6 +496,7 @@ const KEPT = [
   'chats:gitChanges',
   'chats:gitDiff',
   'attachments:stageBytes',
+  'attachments:stageRef',
   'attachments:discard',
   'files:list',
   'files:restore',
@@ -3996,6 +3997,64 @@ describe('createHandlers', () => {
     })
   })
 
+  describe('attachments:stageRef', () => {
+    const staged = async (r: unknown): Promise<{ name: string; text: string }> => {
+      const res = r as { ok: true; attachment: { id: string; name: string; kind: string } }
+      expect(res.ok).toBe(true)
+      expect(res.attachment.kind).toBe('file')
+      const path = await handlerDeps.attachments.stagedFile(res.attachment.id)
+      return { name: res.attachment.name, text: await fs.readFile(path as string, 'utf8') }
+    }
+    it('stages a chat as a .md file named after its title', async () => {
+      const made = await store.create('alpha', home)
+      const chat = (await store.patchInPlace(made.id, () => ({ title: 'Plan the move' }))) as ChatMeta
+      await store.saveItems(chat.id, [{ type: 'user', id: 'u1', text: 'Hello there', ts: 1 }])
+      const { name, text } = await staged(await h['attachments:stageRef']({ kind: 'chat', id: chat.id }))
+      expect(name).toBe('Chat - Plan the move.md')
+      expect(text.startsWith('A copy of the ZumiBot chat ')).toBe(true)
+      expect(text).toContain(`<chat id="${chat.id}">`)
+      expect(text).toContain('Hello there')
+    })
+    it('stages a card as a .md file named after its text', async () => {
+      const chat = await store.create('alpha', home)
+      await todoSvc.agentAdd(chat.id, 'alpha', 't1', 'Reply', [{ text: 'one' }, { text: 'two' }])
+      const { name, text } = await staged(await h['attachments:stageRef']({ kind: 'card', id: 'todo1' }))
+      expect(name).toBe('Card - one.md')
+      expect(text.startsWith('A copy of the ZumiBot board card todo1 ')).toBe(true)
+      expect(text).toContain('<card id="todo1">')
+    })
+    it('answers a gone chat or a removed card with a fixed sentence, not a throw', async () => {
+      expect(await h['attachments:stageRef']({ kind: 'chat', id: 'nope' })).toEqual({
+        ok: false,
+        name: 'Chat - Untitled.md',
+        error: 'That chat no longer exists.'
+      })
+      const chat = await store.create('alpha', home)
+      await todoSvc.agentAdd(chat.id, 'alpha', 't1', 'Reply', [{ text: 'one' }])
+      await h['todos:remove'](['todo1'])
+      expect(await h['attachments:stageRef']({ kind: 'card', id: 'todo1' })).toEqual({
+        ok: false,
+        name: 'Card - Untitled.md',
+        error: 'That card no longer exists.'
+      })
+      expect(await h['attachments:stageRef']({ kind: 'card', id: 'never-existed' })).toMatchObject({ ok: false })
+    })
+    it('checks its argument', async () => {
+      const bad: unknown[] = [
+        null,
+        'chat',
+        [],
+        { kind: 'room', id: 'a' },
+        { kind: 'chat', id: '../x' },
+        { kind: 'chat', id: 'a', extra: 1 },
+        { kind: 'chat', id: 'a'.repeat(101) },
+        { kind: 'card', id: '' },
+        { kind: 'card', id: 'x'.repeat(65) },
+        { kind: 'card' }
+      ]
+      for (const b of bad) await expect(h['attachments:stageRef'](b)).rejects.toThrow(TypeError)
+    })
+  })
   describe('todos', () => {
     const seed = async (): Promise<string> => {
       const chat = await store.create('alpha', home)

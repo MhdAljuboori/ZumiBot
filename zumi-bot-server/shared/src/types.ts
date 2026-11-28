@@ -721,6 +721,8 @@ export interface ZumiBotApi {
   }
   attachments: {
     stageBytes(name: string, bytes: Uint8Array): Promise<StageResult>
+    // A chat or board card picked with `#`: the server stages a text snapshot of it as a .md file, as stageBytes would.
+    stageRef(ref: import('./refs').RefTarget): Promise<StageResult>
     discard(id: string): Promise<void>
     open(chatId: string, id: string, name: string): Promise<boolean> // false when the file is gone
   }

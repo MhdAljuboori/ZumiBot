@@ -415,6 +415,12 @@ describe('zumiBot routines and workflows', () => {
     }
   })
 
+  it('reads an attached chat or card the user picked with #, as material', () => {
+    expect(section).toContain('`Chat - <title>.md`')
+    expect(section).toContain('`Card - <title>.md`')
+    expect(section).toContain('picked with `#`')
+  })
+
   it("ends every create or edit reply with the link from the tool's path, escaped", () => {
     expect(section).toContain('ends with a link')
     expect(section).toContain('[<name>](<path>)')

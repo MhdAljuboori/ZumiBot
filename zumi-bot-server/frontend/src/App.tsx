@@ -117,6 +117,7 @@ import { anyWaiting } from './state/routinesList'
 import { errorMessage } from './errors'
 import { NARROW_QUERY, useNarrow } from './media'
 import { watchMode } from './net/modeProbe'
+import { refFileName, type RefTarget } from '@zumibot/shared/refs'
 import { islandBridge } from './net/island'
 import { onBeforeSignedOut } from './net/signedOut'
 import { accentFromStorage, applyAccent, applyTheme, cacheAccent, cacheTheme, themeFromStorage } from './theme'
@@ -129,6 +130,7 @@ import {
   addStaging,
   draftFileName,
   emptyDraftFiles,
+  hasRef,
   isStaging,
   readyIds,
   removeFile,
@@ -1401,7 +1403,7 @@ export default function App() {
   }
 
   // Stages each job's file into the draft; a file whose chip was removed (or chat deleted) meanwhile is discarded.
-  const stageJobs = (key: string, jobs: { name: string; run: () => Promise<StageResult> }[]): void => {
+  const stageJobs = (key: string, jobs: { name: string; ref?: RefTarget; run: () => Promise<StageResult> }[]): void => {
     const keyed = jobs.map((j) => ({ ...j, key: crypto.randomUUID() }))
     const { draft, accepted } = addStaging(filesRef.current[key] ?? emptyDraftFiles, keyed)
     updateFiles(key, () => draft)
@@ -1420,6 +1422,12 @@ export default function App() {
         () => updateFiles(owner(), (d) => settle(d, job.key, { ok: false, name: job.name, error: stageErrors.unreadable(job.name) }))
       )
     }
+  }
+
+  // A `#` pick: the chat's or card's snapshot goes in like a picked file; one already in the draft is not added twice.
+  const addRef = (key: string, ref: RefTarget, title: string): void => {
+    if (hasRef(filesRef.current[key] ?? emptyDraftFiles, ref)) return
+    stageJobs(key, [{ name: refFileName(ref.kind, title), ref, run: () => api.attachments.stageRef(ref) }])
   }
 
   const addFiles = (key: string, files: File[], origin: FileOrigin): void => {
@@ -2412,6 +2420,11 @@ export default function App() {
     () => ({ agents, chats, approvals, board: board.board, openChat: (chatId) => navigate(() => openChat(chatId)) }),
     [agents, chats, approvals, board.board, openChat]
   )
+  // What the `#` list offers: the sidebar's chats (it drops archived ones and the open one itself) and every card on the board.
+  const refSource = useMemo(
+    () => ({ chats: listedChats(chats, agents), cards: board.board ? [...board.board.open, ...board.board.done] : [] }),
+    [chats, agents, board.board]
+  )
   const railActive: RailEntry =
     settings !== null ? 'settings' : inboxPage !== null ? 'inbox' : todosPage !== null ? 'todos' : archive ? 'archived' : mode
 
@@ -2448,6 +2461,8 @@ export default function App() {
       onOpenTodos: (itemId) => openTodosAt(id, itemId),
       onSend: (text, pick, workflowId, how) => void sendFromComposer(id, text, pick, undefined, workflowId, how),
       onContinue: () => void sendMessage(id, CONTINUE_TEXT, emptyDraftFiles, undefined, false),
+      refs: refSource,
+      onAddRef: (ref, title) => addRef(id, ref, title),
       files: draftFiles[id] ?? emptyDraftFiles,
       onAddFiles: (files, origin) => addFiles(id, files, origin),
       onPickFiles: () => pickFiles(id),
@@ -2969,6 +2984,8 @@ export default function App() {
                         git={newGit !== null && newGit.cwd === newCwd ? newGit : null}
                         onToggleWorktree={toggleNewWorktree}
                         onSend={(text, pick) => void (newDraft.mode === 'group' ? startGroup(text, pick) : startChat(text, pick))}
+                        refs={refSource}
+                        onAddRef={(ref, title) => addRef('new', ref, title)}
                         files={draftFiles.new ?? emptyDraftFiles}
                         onAddFiles={(files, origin) => addFiles('new', files, origin)}
                         onPickFiles={() => pickFiles('new')}

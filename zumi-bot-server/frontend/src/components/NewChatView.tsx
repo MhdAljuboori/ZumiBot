@@ -3,6 +3,8 @@ import type { CommandPick } from '@zumibot/shared/commands'
 import { engineCaps, engineOfAgent, type CodexInfo } from '@zumibot/shared/engine'
 import { isChatMode, isEffort } from '@zumibot/shared/chatRun'
 import { displayName } from '@zumibot/shared/frontmatter'
+import type { RefTarget } from '@zumibot/shared/refs'
+import type { TodoItem } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { api } from '../api'
 import { askableAgents } from '../state/agentAsk'
@@ -71,6 +73,10 @@ interface Props {
    * `pick` is the composer's `/` menu pick, when the text still starts with it.
    */
   onSend: (text: string, pick?: CommandPick) => void
+  /** What the box's `#` lists: every chat and board card. */
+  refs: { chats: readonly ChatMeta[]; cards: readonly TodoItem[] }
+  /** A `#` pick: stages the snapshot as a file in the new-chat draft. */
+  onAddRef: (ref: RefTarget, title: string) => void
   files: DraftFiles
   onAddFiles: (files: File[], origin: 'paste' | 'drop') => void
   onPickFiles: () => void
@@ -94,6 +100,8 @@ export function NewChatView({
   git,
   onToggleWorktree,
   onSend,
+  refs,
+  onAddRef,
   files,
   onAddFiles,
   onPickFiles,
@@ -214,6 +222,10 @@ export function NewChatView({
         noRunWorkflow={NEW_CHAT_RUN_WORKFLOW_NOTICE}
         onDraftChange={(text) => onDraftChange({ ...draft, text })}
         onSend={onSend}
+        // An AG-UI agent takes no attachments, so no `#` list.
+        refs={engine === 'ag-ui' ? undefined : { ...refs, current: null }}
+        refAgents={agents}
+        onAddRef={onAddRef}
         files={files}
         onAddFiles={onAddFiles}
         onPickFiles={onPickFiles}
