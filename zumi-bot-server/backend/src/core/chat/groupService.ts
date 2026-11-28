@@ -501,7 +501,8 @@ export class GroupService {
       ...(command ? { command } : {}),
       ...(todo ? { todo } : {}),
       ...(workflowSent ? { workflowSent } : {}),
-      ...(run ? { run } : {})
+      ...(run ? { run } : {}),
+      ...(auto ? { auto } : {})
     }
     // A workflow room's (or a workflow-sent message's) <input> blocks are material, so an @mention inside one neither routes nor gets a notice.
     const missing = findMentions(routedText(text, run !== undefined, !!(meta.workflow || workflowSent)), members).filter(
@@ -583,7 +584,9 @@ export class GroupService {
         // Resend keeps the flag the message had; an edit has its own, or none.
         ...((text === null ? old.todo : todo) ? { todo: true as const } : {}),
         // Resend keeps the workflow that sent it; an edit is the user's own text.
-        ...(text === null && old.workflowSent ? { workflowSent: old.workflowSent } : {})
+        ...(text === null && old.workflowSent ? { workflowSent: old.workflowSent } : {}),
+        // Resend keeps the routine mark too, so the coach never reads it as typed.
+        ...(text === null && old.auto ? { auto: true as const } : {})
       }
       if (asksTodos(user)) await this.refuseTodo(members)
       const b = branch(stored, await store.loadVersions(chatId), userId, user)

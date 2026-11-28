@@ -59,6 +59,8 @@ export interface AgentFields {
   memoryLimit: number | null
   /** ZumiBot-only opt-in; null means absent, true only for YAML `true`. */
   computerUse: boolean | null
+  /** ZumiBot-only; null means absent (= on), false switches Agent Coach off. */
+  coach: boolean | null
   /** ZumiBot-only engine pick; null means absent or anything but the exact string `codex` (= Claude). */
   provider: Provider | null
   /**
@@ -201,6 +203,8 @@ function fieldsOf(doc: YAML.Document.Parsed): AgentFields | null {
     memoryLimit: parseLimit(data.memoryLimit),
     // Strict: a quoted "true" must not turn on control of the user's PC.
     computerUse: data.computerUse === undefined || data.computerUse === null ? null : data.computerUse === true,
+    // Like computerUse: only YAML `true` is true; absent stays null (= on).
+    coach: data.coach === undefined || data.coach === null ? null : data.coach === true,
     autoCompactWindow: parseWindow(data.autoCompactWindow),
     dailySpendCap: parseSpendCap(data.dailySpendCap),
     // Strict, like computerUse: "Codex" or "codex " must not switch the engine.
@@ -313,6 +317,7 @@ export function serializeAgent(original: string, fields: AgentFields, body: stri
     before.memory === fields.memory &&
     before.memoryLimit === fields.memoryLimit &&
     before.computerUse === fields.computerUse &&
+    before.coach === fields.coach &&
     before.provider === fields.provider &&
     before.autoCompactWindow === fields.autoCompactWindow &&
     before.dailySpendCap === fields.dailySpendCap &&
@@ -350,6 +355,11 @@ export function serializeAgent(original: string, fields: AgentFields, body: stri
   if (before.computerUse !== fields.computerUse) {
     if (fields.computerUse === null) doc.delete('computerUse')
     else doc.set('computerUse', fields.computerUse)
+  }
+  if (before.coach !== fields.coach) {
+    // On is the absence of the key, so only `coach: false` is written by the app.
+    if (fields.coach === null) doc.delete('coach')
+    else doc.set('coach', fields.coach)
   }
   if (before.provider !== fields.provider) {
     // Claude is the absence of the key, so `provider: claude` is never written.

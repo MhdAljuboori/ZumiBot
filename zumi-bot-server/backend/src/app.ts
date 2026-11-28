@@ -125,6 +125,10 @@ import { ApprovalStore } from './core/store/approvalStore'
 import { SidebarStore } from './core/store/sidebarStore'
 import { capNote, effectiveLimit } from '@zumibot/shared/memory'
 import { MemoryStore, isAutoMemoryOff, memoryRoot } from './core/memory/memoryStore'
+import { AgentCoach } from './core/coach/agentCoach'
+import { CoachActions } from './core/coach/coachActions'
+import { runCoach } from './core/coach/coachCall'
+import { CoachStore } from './core/coach/coachStore'
 import { MemoryTurns } from './core/memory/memoryTurns'
 import { AgentAsks } from './core/asks/askService'
 import { serveAskIpc } from './core/asks/askIpc'
@@ -857,6 +861,55 @@ export async function startServer(
           onCost: (c, id) => usage.recordModerator(chatId, c, id, Date.now())
         })
       }
+    })
+    // Agent Coach: after a chat goes quiet, Haiku reads the user's corrections and proposes rules for the Inbox (coach/).
+    const claudeDir = process.env['CLAUDE_CONFIG_DIR'] || join(home, '.claude')
+    const coachStore = new CoachStore(join(dataDir, 'coach.json'))
+    // An empty payload: a proposal's text never rides an event, the tab asks coach:list.
+    const coachChanged = (): void => hub.broadcast({ event: 'coach:changed', payload: {} })
+    const coachActions = new CoachActions({
+      store: coachStore,
+      chats,
+      agents: () => agents.list(),
+      memory: memoryStore,
+      agentsDir: config.agentsDir,
+      home,
+      claudeDir,
+      changed: coachChanged,
+      now: () => Date.now()
+    })
+    const agentCoach = new AgentCoach({
+      store: coachStore,
+      chats,
+      agents: () => agents.list(),
+      readAgent: (filePath) => agents.read(filePath),
+      memoryIndex: async (agent) => {
+        try {
+          return await readFileText(join(memoryStore.dirOf(agent), 'MEMORY.md'), 'utf8')
+        } catch {
+          return null // none yet, or an agent name the store refuses
+        }
+      },
+      // Built later; only ever called from a sweep, by which time it exists.
+      running: (chatId) => chatService.isRunning(chatId),
+      read: async (chatId, input, signal) => {
+        const bin = await claude.locate()
+        if (!bin) return null
+        await runEnv.ready()
+        // No tools and no session: the home folder is only where the call starts.
+        return runCoach({
+          bin,
+          cwd: homedir(),
+          env: runEnv.env(),
+          input,
+          signal,
+          onCost: (c, id) => usage.recordCoach(chatId, c, id, Date.now())
+        })
+      },
+      changed: coachChanged,
+      home,
+      claudeDir,
+      now: () => Date.now()
     })
     // Agent asks: B's turn runs through ChatService, which is built later, so `run` reaches it by closure.
     const asks = new AgentAsks({
@@ -1785,6 +1838,8 @@ export async function startServer(
         .catch((err) => console.error('renaming spend caps failed:', err instanceof Error ? err.message : err))
       feed.reset()
       await settings.renameAgent(from, to)
+      // Caught like the stores below: a coach.json failure must not skip the renames after it.
+      await coachStore.renameAgent(from, to).then(coachChanged, writeFailed('renaming coach agents'))
       const layout = await sidebar.renameAgent(from, to)
       if (layout) sidebarChanged(layout)
       // Last and caught: a routines-store failure must not skip the renames above.
@@ -1809,6 +1864,7 @@ export async function startServer(
         await connectorStore.forgetAgents(names).catch(writeFailed('dropping connector switches'))
         await channelStore.forgetAgents(names).catch(writeFailed('dropping channel switches'))
         await launchTrust.remove(names).catch(() => console.error('dropping agent launches failed'))
+        await coachStore.forgetAgents(names).then(coachChanged, writeFailed('dropping coach suggestions'))
       },
       remembered: () => [
         ...new Set([
@@ -1817,10 +1873,15 @@ export async function startServer(
           ...desktops.agents(),
           ...vault.agents(),
           ...connectorStore.agents(),
-          ...launchTrust.agents()
+          ...launchTrust.agents(),
+          ...coachStore.agents()
         ])
       ],
-      notify: (renamed) => hub.broadcast({ event: 'agents:changed', payload: renamed }),
+      notify: (renamed) => {
+        hub.broadcast({ event: 'agents:changed', payload: renamed })
+        // Any agent file change, an agents:save included: a switch turned off aborts a running check.
+        agentCoach.agentsChanged().catch(() => console.error('agent coach switch check failed'))
+      },
       onError: (err) => console.error('agents sync failed:', err)
     })
 
@@ -2056,6 +2117,14 @@ export async function startServer(
       workflowEditing: workflowEdit,
       inbox: workflowMessages,
       inboxChanged,
+      coach: {
+        list: () => coachActions.list(),
+        apply: (...a) => coachActions.apply(...a),
+        dismiss: (id) => coachActions.dismiss(id),
+        undo: (id) => coachActions.undo(id),
+        renameAgent: (from, to) => coachStore.renameAgent(from, to)
+      },
+      coachChanged,
       chatService,
       groupService,
       tasks,
@@ -2260,7 +2329,12 @@ export async function startServer(
       server.closeAllConnections()
     })
 
+    // Read once before the sync's removal pass: remembered() answers from the last read.
+    await step('reading Agent Coach suggestions', () => coachStore.read())
     await sync.start()
+    agentCoach.start()
+    // Before the lock goes: a later startup failure must not leave the first-sweep timer to spawn a Haiku call.
+    undo.push(async () => agentCoach.close())
     try {
       // An agent file changed on disk: its cached loadouts go too (their key holds the file's text, this only frees them sooner).
       const unwatch = agents.watch(() => {
@@ -2332,6 +2406,7 @@ export async function startServer(
         tasks.shutdown() // before stopAll: the runs it stops must not start queued tasks
         asks.close() // before stopAll too: an ask made while runs end is refused, not started
         replyOptions.close() // its Haiku calls are child processes; none may outlive the server
+        agentCoach.close() // the same for its check
         summaries.stopAll() // a summary call is a child process; it must not outlive the server
         keepWarm.stop() // before side.stopAll: no new ping may start while the running ones stop
         prWatcher.stopAll() // its timers only read GitHub, but none may outlive the server

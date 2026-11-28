@@ -1628,7 +1628,8 @@ export class ChatService {
       ...(todo ? { todo } : {}),
       ...(workflowSent ? { workflowSent } : {}),
       ...(cardAsk ? { cardAsk } : {}),
-      ...(run ? { run } : {})
+      ...(run ? { run } : {}),
+      ...(auto ? { auto } : {})
     }
     // A Run's result never titles the chat: the user did not write it.
     const title = meta.title === '' && !run ? { title: makeTitle(text.trim() ? text : (attachments[0]?.name ?? '')) } : {}
@@ -1673,6 +1674,8 @@ export class ChatService {
       ...((text === null ? old.todo : todo) ? { todo: true as const } : {}),
       // Resend keeps the workflow that sent it; an edit is the user's own text.
       ...(text === null && old.workflowSent ? { workflowSent: old.workflowSent } : {}),
+      // Resend keeps the routine mark too, so the coach never reads it as typed; an edit is the user's own text.
+      ...(text === null && old.auto ? { auto: true as const } : {}),
       // Resend and edit both keep the card context: an edited comment is still read inside its card. An edit drops the
       // comment as first written, so the edited text is what the agent reads.
       ...(old.cardAsk ? { cardAsk: text === null ? old.cardAsk : withoutComment(old.cardAsk) } : {})
