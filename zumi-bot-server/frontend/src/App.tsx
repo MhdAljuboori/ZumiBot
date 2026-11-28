@@ -7,7 +7,7 @@ import type { SearchHit } from '@zumibot/shared/search'
 import type { Routine, RoutinesSnapshot } from '@zumibot/shared/routines'
 import { groupKey, type SidebarSection } from '@zumibot/shared/sidebarLayout'
 import type { DesktopTarget } from '@zumibot/shared/desktop'
-import type { IslandLayout } from '@zumibot/shared/island'
+import type { IslandLayout, IslandWakeEvent } from '@zumibot/shared/island'
 import {
   isAccent,
   isGroup,
@@ -79,7 +79,8 @@ import { useTalkShown, useVoiceStatus } from './useDictation'
 import { VoiceTalkView } from './components/VoiceTalkView'
 import { askableAgents } from './state/agentAsk'
 import { chatToOpen, islandAgents, islandMarks, popupAgentOf, type IslandTarget } from './state/island'
-import { islandOpenAsk, islandTargetOf, recentRows, sameTarget } from './state/islandView'
+import { wakeBufferPush, wakeBufferStart, wakeBufferTalkStarted, wakeReplay, wakeTimedOut, WAKE_TIMEOUT_MS, type WakeBuffer } from './state/wakeBuffer'
+import { islandOpenAsk, islandTargetOf, popupAfterTalk, recentRows, sameTarget } from './state/islandView'
 import { useSidebarLayout } from './useSidebarLayout'
 import { AgentEditor, type EditorHandle, type SavedAgent } from './components/AgentEditor'
 import { ArchivedNav } from './components/ArchivedNav'
@@ -355,6 +356,10 @@ export default function App() {
   // The voice conversation page, over the whole app (which stays mounted under it, so an open editor keeps its edits); `start`: the address asked it to begin.
   const [voicePage, setVoicePage] = useState<{ start: boolean } | null>(loadedAtVoice)
   const talkShown = useTalkShown()
+  // The shell runs the wake word only where voice requests work; the island page has no such bridge.
+  useEffect(() => {
+    if (!islandBridge) api.desktop?.island?.reportWake?.(talkShown)
+  }, [talkShown])
   const voiceStatus = useVoiceStatus()
   // Sign-out lives on a server that holds a login; unknown until the server answers, so Account stays hidden till then.
   const [vps, setVps] = useState(false)
@@ -391,6 +396,29 @@ export default function App() {
   const [islandLayout, setIslandLayout] = useState<IslandLayout | null>(null)
   // A voice conversation the desk shortcut started in the island popup; the shell asked for it and waits for voiceEnded.
   const [islandVoice, setIslandVoice] = useState(false)
+  // The shell's wake word started that talk ("Hey Zumi"): its first utterance is a clip the shell recorded.
+  const [islandWake, setIslandWake] = useState(false)
+  // Who listens to the shell's wake events: the voice view while it runs. `wakeRun` is the running wake talk and where the popup
+  // stood when it began (null `before` when no popup showed a chat or a new-chat state), so it can be put back.
+  const wakeListeners = useRef(new Set<(e: IslandWakeEvent) => void>())
+  const wakeRun = useRef<{ before: { agent: string; target: IslandTarget } | null } | null>(null)
+  const onWakeEvent = useRef<(e: IslandWakeEvent) => void>(() => {})
+  // What the shell said since the start, for a view that mounts after it (a clip can come right behind the start), and the
+  // timer that ends a wake talk the shell never finished (it caps a capture at 60 s).
+  const wakeBuffer = useRef<WakeBuffer | null>(null)
+  const wakeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clearWakeTimer = useCallback(() => {
+    if (wakeTimer.current) clearTimeout(wakeTimer.current)
+    wakeTimer.current = null
+  }, [])
+  const markWakeStarted = useCallback(() => {
+    if (wakeBuffer.current) wakeBuffer.current = wakeBufferTalkStarted(wakeBuffer.current)
+  }, [])
+  const subscribeWake = useCallback((cb: (e: IslandWakeEvent) => void) => {
+    wakeListeners.current.add(cb)
+    if (wakeBuffer.current) for (const e of wakeReplay(wakeBuffer.current)) cb(e)
+    return () => void wakeListeners.current.delete(cb)
+  }, [])
   const [islandFolder, setIslandFolder] = useState<{ agent: string; cwd: string } | null>(null)
   // The sidebar's "next in" text; once a minute is fine-grained enough.
   const [now, setNow] = useState(() => Date.now())
@@ -2271,6 +2299,12 @@ export default function App() {
     // The shortcut: on opens the voice popup in place of an agent's (the window has one popup), off stops the talk by closing
     // it (the hook releases the mic) and says so, which is what lets the shell drop a voice-only island.
     const offVoice = bridge.onVoice?.((on) => {
+      // The shortcut wins over a wake talk: it ends it, and its own talk starts in a fresh view (the key below).
+      wakeRun.current = null
+      wakeBuffer.current = null
+      if (wakeTimer.current) clearTimeout(wakeTimer.current)
+      wakeTimer.current = null
+      setIslandWake(false)
       setIslandVoice(on)
       if (on) {
         setIslandAgent(null)
@@ -2278,6 +2312,9 @@ export default function App() {
       } else bridge.voiceEnded?.()
     })
     if (offVoice) offs.push(offVoice)
+    // Subscribed here, before ready() is sent: the shell delivers a wake only to a page that asked before it was ready.
+    const offWake = bridge.onWake?.((e) => onWakeEvent.current(e))
+    if (offWake) offs.push(offWake)
     islandBridge.agents().then(
       (picks) => {
         if (!pushed) setIslandPicks(picks)
@@ -2334,10 +2371,49 @@ export default function App() {
   // Unmounting the voice view ends the talk and frees the mic; the shell is told it is over from here, whoever ended it.
   const endIslandVoice = useCallback(() => {
     setIslandVoice(false)
+    setIslandWake(false)
+    // A wake talk that opened no chat gives the popup back as it was (the opened chat clears `wakeRun` first).
+    const run = wakeRun.current
+    wakeRun.current = null
+    wakeBuffer.current = null
+    clearWakeTimer()
+    const back = run?.before ? popupAfterTalk(run.before.target, false) : null
+    if (run?.before && back) {
+      setIslandAgent(run.before.agent)
+      if (back.kind === 'chat') openChat(back.chatId)
+      else setView({ kind: 'empty' })
+    }
     islandBridge?.voiceEnded?.()
-  }, [])
+  }, [openChat, clearWakeTimer])
+  // The wake word, as the shell reports it. A start while a talk runs is ignored (the machine's own rule for `start`).
+  onWakeEvent.current = (e) => {
+    if (e.phase === 'start') {
+      if (islandVoice) return
+      const target = popupAgent === null ? null : islandTargetOf(view, chats, popupAgent)
+      wakeRun.current = { before: popupAgent !== null && target !== null ? { agent: popupAgent, target } : null }
+      const startedAt = Date.now()
+      wakeBuffer.current = wakeBufferStart(startedAt)
+      clearWakeTimer()
+      wakeTimer.current = setTimeout(() => {
+        wakeTimer.current = null
+        const b = wakeBuffer.current
+        if (wakeRun.current && wakeTimedOut(startedAt, Date.now(), b?.terminal != null, b?.talkStarted === true)) endIslandVoice()
+      }, WAKE_TIMEOUT_MS)
+      setIslandWake(true)
+      setIslandVoice(true)
+      setIslandAgent(null)
+      setIslandVoiceAgent(null)
+      return
+    }
+    if (wakeRun.current === null) return
+    if (wakeBuffer.current) wakeBuffer.current = wakeBufferPush(wakeBuffer.current, e)
+    for (const cb of wakeListeners.current) cb(e)
+    // No view is listening yet (it mounts after the start): a cancel still ends the talk.
+    if (e.phase === 'cancel' && wakeListeners.current.size === 0) endIslandVoice()
+  }
   // An icon: its popup closes when it is the open one, else opens at the chat or new-chat state chatToOpen picks.
   const clickIslandIcon = (name: string): void => {
+    wakeRun.current = null // the user chose another popup: the one before the talk is not put back
     if (islandVoice) endIslandVoice()
     setIslandVoiceAgent(null)
     if (popupAgent === name) {
@@ -2603,6 +2679,7 @@ export default function App() {
                 voice={
                   islandVoice ? (
                     <VoiceTalkView
+                      key={islandWake ? 'wake' : 'talk'}
                       agents={agents}
                       talk={voiceStatus?.talk ?? null}
                       available={talkShown}
@@ -2610,10 +2687,13 @@ export default function App() {
                       noTap
                       island
                       compact
+                      wake={islandWake ? subscribeWake : undefined}
+                      onWakeStarted={markWakeStarted}
                       onEnded={endIslandVoice}
                       onOpenChat={(id, agent) => {
                         // The request's chat opens in this popup; the shell keeps the window while the popup is up (no agent
                         // needs to be on the strip), and drops it when the popup closes.
+                        wakeRun.current = null // a chat opened: nothing to put back
                         endIslandVoice()
                         if (agent === null) return bridge.openMain({ chatId: id, live: null })
                         setIslandVoiceAgent(agent)

@@ -4,6 +4,7 @@ import {
   cleanAgentList,
   ISLAND_PATH,
   parseIslandOpenTarget,
+  parseIslandWakeEvent,
   type IslandBridge,
   type IslandLayout,
   type IslandOpenTarget,
@@ -23,6 +24,14 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
     status: () => ipcRenderer.invoke('sync:status'),
     start: () => ipcRenderer.invoke('sync:start'),
     configure: () => ipcRenderer.invoke('sync:configure')
+  })
+} else if (location.protocol === 'file:' && arg('wake-page') === '1') {
+  // The hidden wake page: a MessagePort cannot cross contextBridge, so it is handed on as a window message instead.
+  ipcRenderer.on('wake:port', (e) => window.postMessage('wake-port', '*', [...e.ports]))
+  contextBridge.exposeInMainWorld('zumibotWake', {
+    status: (s: unknown): void => {
+      if (s === 'ok' || s === 'denied' || s === 'lost' || s === 'failed') ipcRenderer.send('wake:status', s)
+    }
   })
 } else if (location.protocol === 'file:') {
   // The shell's own pages: a minimal bridge, never zumibotDesktop.
@@ -69,7 +78,12 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
       openMain: (t) => ipcRenderer.send('island:openMain', t),
       openAttachment: (url, name) => ipcRenderer.invoke('island:openAttachment', String(url), String(name)) as Promise<boolean>,
       onVoice: (cb) => subscribe<boolean>('island:voice', (raw) => (typeof raw === 'boolean' ? raw : null), cb),
-      voiceEnded: () => ipcRenderer.send('island:voiceEnded')
+      voiceEnded: () => ipcRenderer.send('island:voiceEnded'),
+      onWake: (cb) => {
+        const off = subscribe('island:wake', parseIslandWakeEvent, cb)
+        ipcRenderer.send('island:wakeListen') // after the listener exists, so the shell's first event is not lost
+        return off
+      }
     }
     contextBridge.exposeInMainWorld('zumibotIsland', island)
   }
@@ -128,9 +142,11 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
         if (patch?.agents !== undefined) send.agents = patch.agents
         if (patch?.startAtLogin !== undefined) send.startAtLogin = patch.startAtLogin
         if (patch?.voiceHotkey !== undefined) send.voiceHotkey = patch.voiceHotkey
+        if (patch?.liveListening !== undefined) send.liveListening = patch.liveListening
         return ipcRenderer.invoke('desktop:islandSet', send) as Promise<IslandSettings>
       },
-      renameAgent: (from, to) => ipcRenderer.send('desktop:islandRename', String(from), String(to))
+      renameAgent: (from, to) => ipcRenderer.send('desktop:islandRename', String(from), String(to)),
+      reportWake: (usable) => ipcRenderer.send('desktop:wakeUsable', usable === true)
     },
     onIslandOpen(cb) {
       islandOpenCallbacks.add(cb)
