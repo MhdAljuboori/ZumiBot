@@ -37,6 +37,7 @@ export interface AgentSummary {
   model?: string // the file's `model:` as written; absent = inherit
   autoCompactWindow?: number // tokens at which its session compacts; absent = the CLI's own (near the model's window)
   dailySpendCap?: number // USD the agent may spend a day (spendCaps.ts); absent = no cap
+  recall?: import('./recall').RecallScope // Hive recall scope (recall.ts); absent = off
   remoteHost?: string // a remote (AG-UI) agent's endpoint host (aguiHost), for its chip; absent = runs here, or no endpoint
 }
 
@@ -160,6 +161,7 @@ export interface QueuedTask {
   auto?: true // a routine's or background process's message, not typed by the user (workflow messages carry `workflowSent`)
   workflowSent?: WorkflowSent
   run?: RunMark // hidden from the user: the agent's result of a Run
+  later?: number // a /later message: the time it was set for
   ts: number
 }
 
@@ -203,6 +205,7 @@ export interface ChatMeta {
   voice?: true // made by a voice request: only the sidebar's mic mark reads it; absent = a plain chat
   channel?: import('./channels').ChatChannelMark // the chat is the current chat of a paired channel conversation (only the sidebar mark reads it); absent = none
   resume?: import('./limitResume').LimitResume // the usage limit stopped the last turn and it continues by itself at the reset; absent = no wait
+  later?: import('./later').LaterSend[] // messages the user wrote with /later, soonest first, each going in at its time (agent-commands.md, /later); absent = none
   worktree?: ChatWorktree // the git worktree the chat or room runs in (see worktree.ts); absent = a plain chat
   task?: TodoTaskLink // made by giving a to-do card to its agent (see todos.ts); absent = a plain chat
   cardComments?: TodoTaskLink // where an agent answers the comments that mention it on that card (one per card and agent)
@@ -472,6 +475,7 @@ export type ChatItem = (
       from?: string
       workflowSent?: WorkflowSent
       run?: RunMark // hidden from the user: the agent's result of a Run
+      later?: number // written with /later: the time it was set for (the bubble's note)
       engine?: 'ag-ui'
       ack?: string // ZumiBot's line on what the agent is about to do (acknowledge.ts), drawn as the reply's first bubble; no agent reads it
       auto?: true // a routine's or background process's message, not typed by the user (workflow messages carry `workflowSent`)
@@ -511,6 +515,7 @@ export type ChatItem = (
       answers?: QuestionAnswers // present only on 'answered' cards
       feedback?: string // a 'sent-back' plan card's note to the agent, when the user wrote one
       ts: number
+      answeredTs?: number // when the card stopped waiting (answered, or closed unanswered); absent while pending and on cards saved before it existed
       agent?: string
       turn?: string
       risk?: import('./jev').ApprovalRisk // Jev's guess, added while the card waits; absent = no guess
@@ -704,6 +709,10 @@ export interface ZumiBotApi {
     setEffort(chatId: string, effort: Effort | null): Promise<void> // a single Claude chat's --effort from its next turn; null = Medium (DEFAULT_EFFORT)
     cancelResume(chatId: string): Promise<void> // Don't continue: the chat the usage limit stopped no longer continues by itself at the reset, and its queued tasks wait for the user
     continueNow(chatId: string): Promise<void> // Continue now: the usage limit wait's continue goes in at once, ahead of the queued tasks
+    // `/later <when> <message>`: `text` is the composer's text, read in the browser's `timeZone` (agent-commands.md, /later). Resolves with what was stored.
+    later(chatId: string, text: string, timeZone: string): Promise<import('./later').LaterSend>
+    laterCancel(chatId: string, id: string): Promise<void> // the Later tray's ×
+    laterNow(chatId: string, id: string): Promise<void> // the Later tray's Send now: it goes in as if its time had come
     stop(chatId: string): Promise<void>
     pause(chatId: string): Promise<void> // lets the reply wrap up and holds the next step until resume
     resume(chatId: string): Promise<void> // sends RESUME_TEXT to a paused chat
@@ -820,6 +829,11 @@ export interface ZumiBotApi {
     // One entry; with `from`, only its steps from that index on (the answer's `from` 0 means the whole entry came)
     get(chatId: string, id: string, from?: number): Promise<{ entry: DispatchEntry; from: number } | null>
     onChanged(cb: (chatId: string) => void): () => void // fires after every save, never dedupe
+  }
+  // Turn X-ray (docs/architecture/turn-xray.md): one reply's timeline, put together from the stores on each ask; null when
+  // itemId names no agent message of the chat.
+  xray: {
+    get(chatId: string, itemId: string): Promise<import('./xray').TurnXray | null>
   }
   // Background processes the chat's agents started (docs/architecture/processes.md). Output reaches only who reads it.
   processes: {

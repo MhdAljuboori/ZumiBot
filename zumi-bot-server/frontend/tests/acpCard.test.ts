@@ -34,6 +34,7 @@ describe('studioCards', () => {
       desktop: false,
       browser: false,
       coach: true,
+      recall: false,
       acp: true,
       agui: false,
       instructionsNote: null
@@ -50,6 +51,7 @@ describe('studioCards', () => {
       desktop: true,
       browser: true,
       coach: true,
+      recall: true,
       acp: false,
       agui: false,
       instructionsNote: null

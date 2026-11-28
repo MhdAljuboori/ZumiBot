@@ -34,6 +34,7 @@ test('parses fields', () => {
     coach: null,
     autoCompactWindow: null,
     dailySpendCap: null,
+    recall: null,
     provider: null,
     ...NO_EXT_FIELDS,
     mcpServers: { entries: [{ name: 'workiom', def: null }], editable: true }
@@ -85,6 +86,7 @@ test('new agent from template', () => {
       coach: null,
       autoCompactWindow: null,
       dailySpendCap: null,
+      recall: null,
       provider: null,
       ...NO_EXT_FIELDS
     },
@@ -112,6 +114,7 @@ test('validateFields', () => {
     coach: null,
     autoCompactWindow: null,
     dailySpendCap: null,
+    recall: null,
     provider: null,
     ...NO_EXT_FIELDS
   }
@@ -135,6 +138,7 @@ test('validateFields: an ACP agent needs a readable launch with a command', () =
     coach: null,
     autoCompactWindow: null,
     dailySpendCap: null,
+    recall: null,
     provider: null,
     ...NO_EXT_FIELDS
   }
@@ -181,6 +185,7 @@ test('parses icon', () => {
     coach: null,
     autoCompactWindow: null,
     dailySpendCap: null,
+    recall: null,
     provider: null,
     ...NO_EXT_FIELDS
   })

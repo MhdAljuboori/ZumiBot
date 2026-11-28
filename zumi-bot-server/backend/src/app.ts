@@ -66,6 +66,8 @@ import { capEngines } from './core/caps/capEngines'
 import { SpendCaps } from './core/caps/spendCaps'
 import { RoutineRunner } from './core/routines/routineRunner'
 import { LimitResumes } from './core/chat/limitResumes'
+import { LaterSends } from './core/chat/laterSends'
+import { splitTodo } from '@zumibot/shared/todos'
 import { RoutineStore } from './core/routines/routineStore'
 import { createScheduler } from './core/routines/scheduler'
 import { routineEditing } from './core/routines/routineEditing'
@@ -140,11 +142,14 @@ import { PullRequests } from './core/github/pullRequests'
 import { PrWatcher } from './core/github/prWatcher'
 import { TodoService } from './core/todos/todoService'
 import { DispatchService } from './core/dispatch/dispatchService'
+import { XrayService } from './core/xray/xrayService'
 import { migrateToBoard } from './core/todos/boardMigration'
 import { SearchIndex } from './core/search/searchIndex'
 import { serveTodoIpc } from './core/todos/todoIpc'
 import { ProcessService, type RunEndEvent } from './core/processes/processService'
 import { serveProcessIpc } from './core/processes/processIpc'
+import { serveRecallIpc } from './core/recall/recallIpc'
+import { RecallService } from './core/recall/recallService'
 import { ProcessWakes } from './core/processes/processWakes'
 import { RunResults } from './core/processes/runResults'
 import { runAuditRecord } from './core/audit/runAudit'
@@ -262,8 +267,9 @@ export async function startServer(
     const chats = new ChatStore(dataDir)
     const projectsDir = join(home, '.claude', 'projects')
     const costBaseline = createCostBaseline(projectsDir)
+    const usageStore = new UsageStore(join(dataDir, 'usage-records.jsonl'))
     const usage = new UsageService({
-      store: new UsageStore(join(dataDir, 'usage-records.jsonl')),
+      store: usageStore,
       cache: new EstimateCache(join(dataDir, 'usage-estimates.json')),
       chats,
       projectsDir,
@@ -312,6 +318,15 @@ export async function startServer(
         void auditLog.append(r)
       },
       routineOf: (chatId) => runner?.routineOfChat(chatId) ?? null
+    })
+    // Turn X-ray: put together on each ask from the stores above and the CLI's session logs; it keeps nothing.
+    const xray = new XrayService({
+      chats,
+      dispatch,
+      audit: { each: (f) => auditLog.each(f) },
+      usage: usageStore,
+      projectsDir,
+      now: () => Date.now()
     })
     // Every chat's messages, for chats:search: built in the background once the server listens, kept by these listeners.
     const search = new SearchIndex({ store: chats, log: (l) => console.error(l) })
@@ -840,6 +855,10 @@ export async function startServer(
     undo.push(() => processIpc.close())
     const vaultIpc = await serveVaultIpc({ items: (agent) => vault.agentItems(agent) })
     undo.push(() => vaultIpc.close())
+    // Hive recall: an agent's `recall:` read fresh on every turn and every call, so turning it off stops a running turn's next call.
+    const recallScopeOf = async (agent: string) => (await agents.list()).find((a) => a.name === agent && a.error === null)?.recall ?? null
+    const recallIpc = await serveRecallIpc({ service: new RecallService({ index: search, store: chats, scopeOf: recallScopeOf }) })
+    undo.push(() => recallIpc.close())
     // Suggested replies: a chat gone idle on a reply that asks the user gets their likely next messages (replyOptions.ts).
     const replyOptions = new ReplyOptions({
       store: chats,
@@ -1156,6 +1175,7 @@ export async function startServer(
       askEnd: (turn) => asks.endTurn(turn),
       automationTurns: { create: (owner, o) => automationIpc.createAutomationTurn(owner, o) },
       processTurns: { create: (owner) => processIpc.createProcessTurn(owner) },
+      recallTurns: { create: (owner) => recallIpc.createRecallTurn(owner), scopeOf: recallScopeOf },
       onRunCost: (e) => {
         usage.recordRun(e)
         workflowRunner.chatCost(e.chatId, e.cost.totalUsd) // an Agent step's turn: its run shows what it cost
@@ -1589,6 +1609,25 @@ export async function startServer(
         return extensions.engineCommands(folder, agent).catch(() => null)
       }
     })
+    // `/later` messages (agent-commands.md, /later): each goes in at its time as the user's own, resolved as a typed message would be then.
+    const laterSends = new LaterSends({
+      store: chats,
+      send: async (chatId, text, at, messageId) => {
+        const { todo, rest } = splitTodo(text)
+        const command = await commands.forSend(chatId, rest)
+        const asks = todo || command?.todos === true ? (true as const) : undefined
+        // Settles once the message is stored or queued, not when its turn ends; `once` under its own id, so one already in
+        // the chat (sent just before a crash) is not sent again.
+        await new Promise<void>((resolve, reject) => {
+          tasks
+            .submit(chatId, text, [], undefined, messageId, command, asks, 'later', undefined, { once: true, later: at, committed: () => resolve() })
+            .catch(reject)
+        })
+      },
+      push,
+      now: () => Date.now(),
+      newId: () => randomUUID()
+    })
     // Whether a routine's or workflow's spend cap can hold for its agents' engines: at save, and again where a run starts.
     const capEngineCheck = capEngines({ agents: () => agents.list(), chats })
     runner = new RoutineRunner({
@@ -1931,6 +1970,15 @@ export async function startServer(
       workflowProblems: (w) => workflowRunner.problems(w),
       chats,
       agents: () => agents.list(),
+      // The user scope only, through the Settings page's own checks and broadcast; a result never names the folder.
+      skills: {
+        list: () => extensions.userSkills(),
+        get: async (name) => {
+          const v = await extensions.skill('user', home, name)
+          return { name: v.name, description: v.description, body: v.body, stamp: v.stamp }
+        },
+        save: (input) => extensions.saveSkill('user', home, input)
+      },
       // Read per call: the zone the page last reported (else the server's), and the folders the new-chat screen would pick.
       ctx: async () => {
         const s = await settings.get()
@@ -2133,6 +2181,7 @@ export async function startServer(
       push,
       reads,
       limits,
+      later: laterSends,
       chatRemoved: (id) => notify.chatRemoved(id),
       attachments: files,
       snapshots,
@@ -2204,6 +2253,7 @@ export async function startServer(
       extensions,
       connectors,
       audit: auditLog,
+      xray,
       isolation,
       channels: { services: channels, store: channelStore }
     })
@@ -2230,6 +2280,7 @@ export async function startServer(
       workflowScheduler.stop()
       stopWatchers()
       limits.stop()
+      laterSends.stop()
       tasks.shutdown()
       summaries.stopAll()
       keepWarm.stop()
@@ -2280,6 +2331,8 @@ export async function startServer(
     // A chat the usage limit stopped before the restart still continues at its reset (or now, when that passed). A
     // paused chat's wait sends nothing: it is dropped when it comes due.
     await step('recovering usage limit waits', () => limits.recover())
+    // A /later whose time passed while the server was off goes now.
+    await step('recovering /later messages', () => laterSends.recover())
     // Folders of chats deleted while the server was off (or of a copied-in data dir). Only the count is logged.
     await step('sweeping chat temp folders', async () => {
       const removed = await tmp.sweep((await chats.list()).map((c) => c.id))
@@ -2400,6 +2453,7 @@ export async function startServer(
         stopWatchers() // nor a file change or a new mail starting one
         runner.stop() // nor a usage-limit wait resuming; recover() arms it again at the next start
         limits.stop() // the same for a chat's own wait
+        laterSends.stop() // and for a /later message; recover() arms them again
         // No Wait or limit timer fires and no step result is written from here on; the runs stay as stored for recover().
         workflowRunner.stop()
         bare.stopAll() // after stop(): a call killed before it would be written as a failed visit and reported

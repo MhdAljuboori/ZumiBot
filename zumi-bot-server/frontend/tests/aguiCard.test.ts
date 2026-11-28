@@ -38,6 +38,7 @@ describe('studioCards for a remote agent', () => {
       desktop: false,
       browser: false,
       coach: false,
+      recall: false,
       acp: false,
       agui: true,
       instructionsNote: AGUI_STUDIO_TEXT.body
@@ -48,6 +49,11 @@ describe('studioCards for a remote agent', () => {
       expect(studioCards(e)).toMatchObject({ agui: false, instructionsNote: null })
     }
     expect(studioCards('acp').acp).toBe(true)
+  })
+  it('the Recall card follows the bridges: Claude and Codex agents, never ACP or remote ones', () => {
+    expect(studioCards('claude').recall).toBe(true)
+    expect(studioCards('codex').recall).toBe(true)
+    expect(studioCards('acp').recall).toBe(false)
   })
 })
 
