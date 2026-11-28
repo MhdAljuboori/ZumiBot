@@ -9,6 +9,7 @@ zumi-bot-server/e2e/screenshots/
 release/
 
 zumi-bot-site/src/release.json
+zumi-bot-site/dist-ssr/
 zumi-bot-site/public/releases/
 zumi-bot-site/public/releases.next/
 

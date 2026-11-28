@@ -9,16 +9,16 @@ ZumiBot is a UI for chatting with Claude Code agents (`~/.claude/agents/*.md`), 
 Run everything from the repo root (npm workspaces, Node >= 22).
 
 ```bash
-npm test                         # all unit tests (vitest projects: shared, frontend, backend, zumibot)
+npm test               # all unit tests (vitest projects: shared, frontend, backend, zumibot)
 npx vitest run zumi-bot-server/backend/tests/core/chatService.test.ts   # one file
-npx vitest run --project backend -t "some test name"                      # one project, filtered by name
-npm run typecheck                # tsc --noEmit in every workspace
-npm run build:server             # frontend (vite) then backend -> zumi-bot-server/backend/dist/
-npm run build                    # build:server + desktop shell (electron-vite)
-npm run dev                      # build:server, then electron-vite dev for the desktop shell
-npm run build:deb                # .deb in zumi-bot-desktop/dist/
-npm run bump:patch               # bump every workspace + add a CHANGELOG section (also :minor, :major, bump:set -- X.Y.Z)
-npm run desktop:check            # computer use: desktop programs found or missing
+npx vitest run --project backend -t "some test name"   # one project, filtered by name
+npm run typecheck      # tsc --noEmit in every workspace
+npm run build:server   # frontend (vite) then backend -> zumi-bot-server/backend/dist/
+npm run build          # build:server + desktop shell (electron-vite)
+npm run dev            # build:server, then electron-vite dev for the desktop shell
+npm run build:deb      # .deb in zumi-bot-desktop/dist/
+npm run bump:patch     # bump every workspace + add a CHANGELOG section (also :minor, :major, bump:set -- X.Y.Z)
+npm run desktop:check  # computer use: desktop programs found or missing
 ```
 
 E2E suites, probes and the Codex smoke run: [docs/architecture/e2e.md](docs/architecture/e2e.md). After every Claude Code update run `npm run e2e` (it checks the hidden `--resume-session-at`/`--fork-session` flags edit and resend use) and `probe:sandbox`. `npm run sync` and the desktop Sync window: [Deploy and sync](docs/architecture/deploy-and-sync.md).
@@ -51,44 +51,46 @@ E2E suites, probes and the Codex smoke run: [docs/architecture/e2e.md](docs/arch
 
 ## Docs by area
 
-Feature detail lives in `docs/architecture/`, one doc per area. Before changing an area, read its doc; a folder that belongs to one area has a `CLAUDE.md` pointing to it. When a change lands, update that doc in the same change. A new area gets a new doc, an index line here, and a pointer `CLAUDE.md` if it has a folder of its own. Never put feature detail in this file: it stays under 16 KB, and `zumi-bot-server/shared/tests/repoDocs.test.ts` fails past that. Frontend files have no pointers: match the area by name prefix (`Workflow*`, `Routine*`, `Vault*`, `Todo*`, `Inbox*`, `Island*`), or run `grep -l <FileName> docs/architecture/*.md`.
+Feature detail lives in `docs/architecture/`, one doc per area. Before changing an area, read its doc; a folder that belongs to one area has a `CLAUDE.md` pointing to it. When a change lands, update that doc in the same change. A new area gets a new doc, an index line here, and a pointer `CLAUDE.md` if it has a folder of its own. Never put feature detail here: `shared/tests/repoDocs.test.ts` fails past 16 KB. Frontend files have no pointers: match the area by name prefix (`Workflow*`, `Routine*`, `Vault*`, `Todo*`, `Inbox*`, `Island*`), or run `grep -l <FileName> docs/architecture/*.md`.
 
 - [Engines](docs/architecture/engines.md): `core/engines/`, `shared/src/engine.ts`
 - [Protocol engines](docs/architecture/protocol-engines.md): ACP and AG-UI, `core/acp/`, `core/agui/`
-- [E2E suites, probes and smoke runs](docs/architecture/e2e.md): `zumi-bot-server/e2e/`, any `e2e:*` script, fake CLIs in `backend/tests/fixtures/`
+- [E2E suites and probes](docs/architecture/e2e.md): `zumi-bot-server/e2e/`, any `e2e:*` script, fake CLIs in `backend/tests/fixtures/`
 - [Updates and showcase](docs/architecture/updates.md): `core/update/`, `shared/src/update.ts`, `Update*.tsx`, `useUpdate.ts`, `zumi-bot-site/`, `CHANGELOG.md`, `release.yml`
 - [User docs](docs/architecture/user-docs.md): `zumi-bot-docs/`; a change users can see updates its page there
 - [Deploy and sync](docs/architecture/deploy-and-sync.md): `zumi-bot-server/deploy/`, desktop `sync*.ts`
-- [Install and first-run setup](docs/architecture/install.md): `setupServer.ts`, `auth/setup*.ts`, `Dockerfile`, `install.sh`
+- [Install and setup](docs/architecture/install.md): `setupServer.ts`, `auth/setup*.ts`, `Dockerfile`, `install.sh`
 - [Codex agents](docs/architecture/codex.md): `core/codex/`, `shared/src/engine.ts`, anything engine-aware (`provider: codex`)
-- [Git worktrees and the git chip](docs/architecture/worktrees.md): `core/git/`, `shared/src/worktree.ts`, `GitChip.tsx`, `GitChangesPanel.tsx`, `useGitStatus.ts`, `state/gitStatus.ts`
+- [Git worktrees](docs/architecture/worktrees.md): `core/git/`, `shared/src/worktree.ts`, `GitChip.tsx`, `GitChangesPanel.tsx`, `useGitStatus.ts`, `state/gitStatus.ts`
 - [Review loop](docs/architecture/review-loop.md): `core/attempts/`, `core/github/`
 - [Edit, Resend, Fork](docs/architecture/edit-resend-fork.md): `versions.ts`, `fork.ts`, `sessionPoints.ts`, version switcher
 - [Mid-turn messages](docs/architecture/mid-turn-messages.md): `steer.ts`, `sendKeys.ts`
 - [Room clone](docs/architecture/room-clone.md): `roomClone.ts`, `roomSummary.ts`, `CloneRoomDialog.tsx`
-- [Agent commands](docs/architecture/agent-commands.md): `shared/src/commands.ts`, `commandResolver.ts`, `/` menu, `ModelPicker.tsx`
+- [Agent commands](docs/architecture/agent-commands.md): `shared/src/commands.ts`, `commandResolver.ts`, `/` menu, `ModelPicker.tsx`, `/later`
 - [Chat mode and effort](docs/architecture/chat-mode-and-effort.md): `shared/src/chatRun.ts`, `runPickers.ts`, `ChoicePicker.tsx`, Plan mode's approval
 - [`/btw` side questions](docs/architecture/side-questions.md): `core/btw/`, `SidePanel.tsx`, `SideThreadView.tsx`
 - [Thinking](docs/architecture/thinking.md): `thinkingDisplay.ts` (`--thinking-display`), `ThoughtRow.tsx`, `thought`, `thoughtBy`
-- [Context meter, Compact and keep warm](docs/architecture/context-and-compact.md): `ContextMeter.tsx`, `ColdNotice.tsx`, `keepWarm.ts`, Compact
+- [Context and Compact](docs/architecture/context-and-compact.md): `ContextMeter.tsx`, `ColdNotice.tsx`, `keepWarm.ts`, Compact
 - [App shell UI](docs/architecture/ui.md): `Settings.tsx`, `Rail.tsx`, `CommandPalette.tsx`, `FileViewer.tsx`, `ToolCallRow`, `agentNames.ts`, `liveTurns`, `SidePanelMenu`, `state/sidePanel.ts`
 - [Routines](docs/architecture/routines.md): `core/routines/`, `core/hooks/`, `RoutineEditor.tsx`
 - [Workflows](docs/architecture/workflows.md): `core/workflows/`, `shared/src/workflow*.ts`, `WorkflowEditor.tsx`, `StepInspector.tsx`, `TriggerInspector.tsx`, `net/useWorkflows.ts`, `workflowEvents.ts`, `fileWatchers.ts`, `mailWatchers.ts`, `shared/src/runWorkflow.ts` (`/run-workflow`)
-- [HTTP, Transform, Sub-workflow, failure path, Room step and routine parity](docs/architecture/workflow-steps.md): `httpCalls.ts`, `httpStep.ts`, `workflowRooms.ts`, `stepRules.ts`, `workflowChat.ts`, `freshStart.ts`
-- [Workflow canvas, notes and groups](docs/architecture/workflow-canvas.md): `WorkflowCanvas.tsx`, `state/workflow*.ts`, `WorkflowNotes.tsx`, `WorkflowGroups.tsx`
-- [Saved history of workflows and routines](docs/architecture/definition-history.md): `core/history/`, `HistoryDialog.tsx`
+- [Workflow steps](docs/architecture/workflow-steps.md): `httpCalls.ts`, `httpStep.ts`, `workflowRooms.ts`, `stepRules.ts`, `workflowChat.ts`, `freshStart.ts`
+- [Workflow canvas](docs/architecture/workflow-canvas.md): `WorkflowCanvas.tsx`, `state/workflow*.ts`, `WorkflowNotes.tsx`, `WorkflowGroups.tsx`
+- [Saved history](docs/architecture/definition-history.md): `core/history/`, `HistoryDialog.tsx`
 - [Usage](docs/architecture/usage.md): `core/usage/`, `UsageView.tsx`, `CostChip.tsx`, `pricing.ts`
 - [Jev](docs/architecture/jev.md): `core/jev/`, `JevSettings.tsx`
 - [Notifications](docs/architecture/notifications.md): `core/notify/`, service worker, `NotificationsSettings.tsx`
 - [Files panel and Restore](docs/architecture/files-panel.md): `core/files/`, `FilesPanel`, `fileRestore.ts`
 - [Dispatched agents](docs/architecture/dispatched-agents.md): `core/dispatch/`, `shared/src/dispatch.ts`
+- [Turn X-ray](docs/architecture/turn-xray.md): `core/xray/`, `shared/src/xray.ts`, `XrayPanel.tsx`
 - [Background processes](docs/architecture/processes.md): `core/processes/`, `shared/src/processes.ts`, `Process*.tsx`
 - [Run button](docs/architecture/run-blocks.md): `runBlock.ts`, `runResults.ts`
 - [Pause and Resume](docs/architecture/pause-resume.md): `pause*.ts`, `chatTmp.ts`, Pause/Resume UI
 - [Spend caps](docs/architecture/spend-caps.md): `core/caps/`, `shared/src/spendCaps.ts`, `SpendCapInput.tsx`, `dailySpendCap:`
 - [Usage limit waits](docs/architecture/usage-limit-waits.md): `limitResumes.ts`, `limitNotice.ts`
-- [Unread markers and Archive](docs/architecture/unread-and-archive.md): `readMarks.ts`, `unread.ts`, `archive.ts`, `ArchivedNav.tsx`
+- [Unread and Archive](docs/architecture/unread-and-archive.md): `readMarks.ts`, `unread.ts`, `archive.ts`, `ArchivedNav.tsx`
 - [Message search](docs/architecture/message-search.md): `core/search/`, `shared/src/search.ts`, `MessageHits.tsx`
+- [Hive recall](docs/architecture/recall.md): `core/recall/`, `shared/src/recall.ts`
 - [Chat export](docs/architecture/chat-export.md): `core/export/`, `chatExport.ts`, `ExportDialog.tsx`
 - [To-dos, cards and the task board](docs/architecture/todos.md): `core/todos/`, `shared/src/todos.ts`, `Todo*.tsx`
 - [Inbox](docs/architecture/inbox.md): `Inbox*.tsx`, `state/inbox.ts`, `workflowMessages.ts`
@@ -96,7 +98,8 @@ Feature detail lives in `docs/architecture/`, one doc per area. Before changing 
 - [Zumi Bot automations](docs/architecture/zumi-bot-automations.md): `core/automations/`, `zumiBot.ts` prompt
 - [Voice input](docs/architecture/voice-input.md): `core/voice/`, `useDictation.ts`
 - [Voice requests](docs/architecture/voice-conversations.md): `voiceTalk*`, `useVoiceTalk.ts`, `voiceRoute.ts`, `voiceTitle.ts`, `voiceWords.ts`, `VoiceTalkView.tsx`
-- [Agents, memory and remembered approvals](docs/architecture/agents.md): `core/agents/`, `core/memory/`, `approvalStore.ts`, Agent Studio
+- [Agent Coach](docs/architecture/agent-coach.md): `core/coach/`, `shared/src/coach.ts`, `Coach*.tsx`, `AgentCoachCard.tsx`
+- [Agents and memory](docs/architecture/agents.md): `core/agents/`, `core/memory/`, `approvalStore.ts`, Agent Studio
 - [Computer use](docs/architecture/computer-use.md): `core/desktop/`, `DesktopPanel.tsx`
 - [Browser audit tools](docs/architecture/browser.md): `core/browser/`
 - [Vault](docs/architecture/vault.md): `core/vault/`, `shared/src/vault.ts`, `deploy/vaultSync.mjs`, `VaultSettings.tsx`
@@ -106,11 +109,11 @@ Feature detail lives in `docs/architecture/`, one doc per area. Before changing 
 - [Servers, plugins, skills and hooks](docs/architecture/extensions.md): `core/extensions/`, `shared/src/extensions.ts`, `ExtensionsSettings.tsx`, `AgentLoadout.tsx`, `AgentOwnExtensions.tsx`, `state/extensions*.ts`, `extensionForms.ts`, `agentLoadout.ts`
 - [Auth](docs/architecture/auth.md): `backend/src/auth/`
 - [Data folder](docs/architecture/data.md): `ZUMIBOT_DATA_DIR`, any new file in the data dir
-- [Desktop shell, island and tray](docs/architecture/desktop-shell.md): `zumi-bot-desktop/src/`, `IslandView.tsx`, `state/island*.ts`, `IslandSettings.tsx`
+- [Desktop shell](docs/architecture/desktop-shell.md): `zumi-bot-desktop/src/`, `IslandView.tsx`, `state/island*.ts`, `IslandSettings.tsx`
 
 ## Testing notes
 
-- All vitest projects use the `node` environment. Frontend tests cover only the pure modules in `src/state/` and `src/net/` (there are no component/DOM tests), so keep logic out of components where you can.
+- All vitest projects use the `node` environment. Frontend tests cover only the pure modules in `src/state/` and `src/net/`, so keep logic out of components where you can.
 - The backend's HTTP/WebSocket tests use `tests/http/helpers.ts`. The frontend's socket tests use `tests/net/fakeSocket.ts`.
 
 ## Conventions

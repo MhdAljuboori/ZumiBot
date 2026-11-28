@@ -3,6 +3,8 @@ import type { ChannelStore } from '../core/channels/channelStore'
 import { CHANNEL_PLATFORMS, isChannelPlatform, tokenShapeOk, type ChannelPlatform } from '@zumibot/shared/channels'
 import { isChannelToggles } from '@zumibot/shared/notify'
 import { randomBytes, randomUUID } from 'node:crypto'
+import type { CoachActions } from '../core/coach/coachActions'
+import { COACH_TARGETS, type CoachTarget } from '@zumibot/shared/coach'
 import type { AuditLog } from '../core/audit/auditLog'
 import { AUDIT_CAPS, AUDIT_PAGE_MAX, parseAuditFilter } from '@zumibot/shared/audit'
 import { mkdir, stat } from 'node:fs/promises'
@@ -19,6 +21,9 @@ import type { CommandResolver } from '../core/chat/commandResolver'
 import type { GroupService } from '../core/chat/groupService'
 import type { ReadMarks } from '../core/chat/readMarks'
 import type { LimitResumes } from '../core/chat/limitResumes'
+import type { LaterSends } from '../core/chat/laterSends'
+import { laterNests, laterRest, parseLater, LATER_NESTED } from '@zumibot/shared/later'
+import { isTimeZone } from '@zumibot/shared/schedule'
 import type { TaskQueue } from '../core/chat/taskQueue'
 import { forkChat } from '../core/chat/fork'
 import { cloneRoom } from '../core/chat/roomClone'
@@ -67,6 +72,7 @@ import type { PullRequests } from '../core/github/pullRequests'
 import type { PrWatcher } from '../core/github/prWatcher'
 import { GH_MISSING, PR_BODY_MAX, PR_TITLE_MAX } from '@zumibot/shared/pullRequest'
 import type { DispatchService } from '../core/dispatch/dispatchService'
+import type { XrayService } from '../core/xray/xrayService'
 import type { ProcessService } from '../core/processes/processService'
 import { runBlock } from '../core/processes/runBlock'
 import { isProcessId } from '@zumibot/shared/processes'
@@ -240,6 +246,10 @@ export interface HandlerDeps {
   inbox: Pick<WorkflowMessages, 'list' | 'setArchived' | 'remove' | 'restore' | 'markSeen'>
   /** Tells every tab the Inbox changed (`inbox:changed`, an empty payload: the tab refetches). */
   inboxChanged(): void
+  /** The Agent Coach's suggestions; `renameAgent` moves an agent's proposals and switch entry with the agent. */
+  coach: Pick<CoachActions, 'list' | 'apply' | 'dismiss' | 'undo'> & { renameAgent(from: string, to: string): Promise<void> }
+  /** Tells every tab the suggestions changed (`coach:changed`, an empty payload: the tab refetches). */
+  coachChanged(): void
   /** Tells every tab an agent's remembered rules changed. */
   approvalsChanged(agent: string): void
   memory: { store: MemoryStore; turns: MemoryTurns; autoMemoryOff(): Promise<boolean> }
@@ -272,6 +282,8 @@ export interface HandlerDeps {
   >
   /** The chats' dispatched agents; the service tells every tab (`dispatch:changed`) about once a second while a turn runs. */
   dispatch: Pick<DispatchService, 'list' | 'get'>
+  /** Turn X-ray: a reply's timeline, read from the items, dispatch file, audit log, usage records and session logs. */
+  xray?: Pick<XrayService, 'get'>
   /** Background processes; the service tells every tab (`processes:changed`, `processes:output`) itself. */
   processes?: Pick<ProcessService, 'list' | 'read' | 'stop' | 'restart' | 'forget' | 'counts' | 'endChat' | 'removeChat' | 'run'>
   /** The full-text index over every chat's messages, kept up to date by the store's items and removal listeners. */
@@ -290,6 +302,8 @@ export interface HandlerDeps {
   reads: Pick<ReadMarks, 'markUnread'>
   /** Chats the usage limit stopped, waiting to continue at the reset. */
   limits: Pick<LimitResumes, 'dontContinue' | 'continueNow'>
+  /** `/later` messages waiting on their chats (agent-commands.md, /later). */
+  later: Pick<LaterSends, 'add' | 'cancel' | 'sendNow'>
   /** After a chat is deleted: drops its held notifications and clears the ones on screen. */
   chatRemoved?(chatId: string): void
   attachments: AttachmentStore
@@ -517,6 +531,11 @@ function botToken(platform: ChannelPlatform, v: unknown, app: unknown): { token:
     )
   }
   return { token, ...(appToken !== undefined ? { appToken } : {}) }
+}
+
+function coachTarget(v: unknown): CoachTarget {
+  if (typeof v !== 'string' || !(COACH_TARGETS as readonly string[]).includes(v)) throw new TypeError('target must be a coach target')
+  return v as CoachTarget
 }
 
 function bool(v: unknown, what: string): boolean {
@@ -1406,6 +1425,12 @@ export function createHandlers(d: HandlerDeps): Handlers {
           },
           (err) => console.error('renaming voice talk agent failed:', err instanceof Error ? err.message : 'unknown error')
         )
+        // Coach proposals and the agent's switch entry follow the agent; caught like voice.
+        await d.coach
+          .renameAgent(result.renamedFrom, result.name)
+          .then(d.coachChanged, (err) =>
+            console.error('renaming coach agent failed:', err instanceof Error ? err.message : 'unknown error')
+          )
         // Channel switches follow the agent; caught like voice.
         await d.channels?.store.renameAgent(result.renamedFrom, result.name).catch(() => console.error('renaming channel agents failed'))
         // Last and caught: a routines-store failure must not skip the renames above or fail a saved agent.
@@ -1624,6 +1649,34 @@ export function createHandlers(d: HandlerDeps): Handlers {
       await writable(id)
       return d.limits.continueNow(id)
     },
+    // `text`: the composer's `/later <when> <message>` (the bare rest works too), read in the browser's zone. The message is
+    // checked now as a send would be (a /todo the agent cannot take, a command that no longer resolves), and resolved again
+    // when it goes, as typed then.
+    'chats:later': async (chatId, text, timeZone) => {
+      const id = str(chatId, 'chatId')
+      const body = str(text, 'text')
+      const zone = str(timeZone, 'timeZone')
+      if (!isTimeZone(zone)) throw new TypeError('timeZone must be a time zone')
+      await writable(id)
+      const parsed = parseLater(laterRest(body) ?? body.trim(), Date.now(), zone)
+      if ('error' in parsed) throw new Error(parsed.error)
+      if (laterNests(parsed.text)) throw new Error(LATER_NESTED)
+      const { todo, rest } = splitTodo(parsed.text)
+      if (todo) await refuseTodo(id)
+      const command = await commands.forSend(id, rest)
+      if (command?.todos === true) await refuseTodo(id)
+      return d.later.add(id, parsed.at, parsed.text)
+    },
+    'chats:laterCancel': async (chatId, laterId) => {
+      const id = str(chatId, 'chatId')
+      await writable(id)
+      return d.later.cancel(id, str(laterId, 'id'))
+    },
+    'chats:laterNow': async (chatId, laterId) => {
+      const id = str(chatId, 'chatId')
+      await writable(id)
+      return d.later.sendNow(id, str(laterId, 'id'))
+    },
     'chats:sendTask': (chatId, taskId) => tasks.sendTask(str(chatId, 'chatId'), str(taskId, 'taskId')),
     'chats:dropTask': async (chatId, taskId) => {
       const id = str(chatId, 'chatId')
@@ -1684,6 +1737,12 @@ export function createHandlers(d: HandlerDeps): Handlers {
     'github:sendCheck': (chatId, name) => needGithub().prs.sendCheck(str(chatId, 'chatId'), checkName(name)),
     'dispatch:list': (chatId) => d.dispatch.list(str(chatId, 'chatId')),
     'dispatch:get': (chatId, id, from) => d.dispatch.get(str(chatId, 'chatId'), str(id, 'id'), stepFrom(from)),
+    'xray:get': async (chatId, itemId) => {
+      const id = str(chatId, 'chatId')
+      const item = str(itemId, 'itemId')
+      if (!d.xray) throw new Error('Turn X-ray is not available.')
+      return d.xray.get(id, item)
+    },
     'processes:list': async (chatId) => needProcesses().list(str(chatId, 'chatId')),
     'processes:logs': (chatId, id, from) => needProcesses().read(str(chatId, 'chatId'), processId(id), stepFrom(from)),
     'processes:stop': (chatId, id) => needProcesses().stop(str(chatId, 'chatId'), processId(id), 'user'),
@@ -2252,6 +2311,19 @@ export function createHandlers(d: HandlerDeps): Handlers {
       // A client clock ahead of the server's must never mark later messages seen in advance.
       await d.inbox.markSeen(Math.min(at, Date.now()))
       d.inboxChanged()
+    },
+    'coach:list': () => d.coach.list(),
+    'coach:apply': async (id, target, rule, hash) => {
+      await d.coach.apply(str(id, 'id'), coachTarget(target), str(rule, 'rule'), str(hash, 'hash'))
+      d.coachChanged()
+    },
+    'coach:dismiss': async (id) => {
+      await d.coach.dismiss(str(id, 'id'))
+      d.coachChanged()
+    },
+    'coach:undo': async (id) => {
+      await d.coach.undo(str(id, 'id'))
+      d.coachChanged()
     },
     'usage:query': async (q) => {
       const o = (q && typeof q === 'object' ? q : {}) as Record<string, unknown>
