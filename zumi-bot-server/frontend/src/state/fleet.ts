@@ -67,7 +67,10 @@ export function buildReport(o: {
 }): FleetReport {
   const sent: WaitingEntry[] = []
   const waiting: Json[] = []
-  for (const e of [...o.entries].sort(byAge).slice(0, FLEET_CAPS.entries)) {
+  // A Coach suggestion carries whole agent, memory and CLAUDE.md files and their paths: it stays on its own server, and
+  // home shows it only inside the counted-but-not-sent line ("<n> waiting on <label>").
+  const relayable = o.entries.filter((e) => e.kind !== 'coach')
+  for (const e of [...relayable].sort(byAge).slice(0, FLEET_CAPS.entries)) {
     const copy = copyUnder(e, FLEET_CAPS.entryBytes)
     if (copy !== null) {
       sent.push(e)
@@ -328,6 +331,7 @@ export function foreignOpenTarget(e: WaitingEntry, how: ForeignOpen): FleetOpenT
   if (how.via === 'open') {
     if (e.kind === 'workflow') return { kind: 'run', workflowId: e.approval.workflowId, runId: e.approval.runId }
     if (e.kind === 'todo') return { kind: 'todo', todoId: e.item.id }
+    if (e.kind === 'coach') return { kind: 'chat', target: { chatId: e.entry.proposal.chatId, live: null } }
     return { kind: 'chat', target: { chatId: e.chatId, live: null } }
   }
   if (e.kind !== 'card' && e.kind !== 'handoff') return null

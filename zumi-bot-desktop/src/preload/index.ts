@@ -4,6 +4,7 @@ import {
   cleanAgentList,
   ISLAND_PATH,
   parseIslandOpenTarget,
+  parseIslandWakeEvent,
   type IslandBridge,
   type IslandLayout,
   type IslandOpenTarget,
@@ -17,6 +18,7 @@ import {
   type FleetWaiting,
   type Json
 } from '@zumibot/shared/fleet'
+import { popoutChatFrom, type PopoutBridge } from '@zumibot/shared/popout'
 import type { ServerMode, ThemePref } from '@zumibot/shared/types'
 import type { RailIcon } from '../main/railState'
 
@@ -30,7 +32,7 @@ const origin = arg('origin')
 if (location.protocol === 'file:' && arg('sync-page') === '1') {
   contextBridge.exposeInMainWorld('zumibotSync', {
     status: () => ipcRenderer.invoke('sync:status'),
-    start: () => ipcRenderer.invoke('sync:start'),
+    start: (o?: { chats?: boolean }) => ipcRenderer.invoke('sync:start', { chats: o?.chats === true }),
     configure: () => ipcRenderer.invoke('sync:configure')
   })
 } else if (location.protocol === 'file:' && arg('rail') === '1') {
@@ -46,6 +48,14 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
     ready: (): void => ipcRenderer.send('rail:ready'),
     select: (id: string): void => ipcRenderer.send('rail:select', String(id)),
     openManager: (): void => ipcRenderer.send('rail:manager')
+  })
+} else if (location.protocol === 'file:' && arg('wake-page') === '1') {
+  // The hidden wake page: a MessagePort cannot cross contextBridge, so it is handed on as a window message instead.
+  ipcRenderer.on('wake:port', (e) => window.postMessage('wake-port', '*', [...e.ports]))
+  contextBridge.exposeInMainWorld('zumibotWake', {
+    status: (s: unknown): void => {
+      if (s === 'ok' || s === 'denied' || s === 'lost' || s === 'failed') ipcRenderer.send('wake:status', s)
+    }
   })
 } else if (location.protocol === 'file:') {
   // The shell's own pages: a minimal bridge, never zumibotDesktop.
@@ -100,9 +110,28 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
       openMain: (t) => ipcRenderer.send('island:openMain', t),
       openAttachment: (url, name) => ipcRenderer.invoke('island:openAttachment', String(url), String(name)) as Promise<boolean>,
       onVoice: (cb) => subscribe<boolean>('island:voice', (raw) => (typeof raw === 'boolean' ? raw : null), cb),
-      voiceEnded: () => ipcRenderer.send('island:voiceEnded')
+      voiceEnded: () => ipcRenderer.send('island:voiceEnded'),
+      onWake: (cb) => {
+        const off = subscribe('island:wake', parseIslandWakeEvent, cb)
+        ipcRenderer.send('island:wakeListen') // after the listener exists, so the shell's first event is not lost
+        return off
+      }
     }
     contextBridge.exposeInMainWorld('zumibotIsland', island)
+  }
+} else if (arg('popout') === '1') {
+  // A chat's popout window gets its own small bridge on its own page only, never zumibotDesktop: it is no notification
+  // device, no save-before-close target and no quit flow (a login redirect gets nothing).
+  const chatId = origin !== '' && location.origin === origin ? popoutChatFrom(location.pathname, location.search) : null
+  if (chatId !== null) {
+    const popout: PopoutBridge = {
+      chatId,
+      pin: (on) => ipcRenderer.invoke('popout:pin', on === true) as Promise<boolean>,
+      openMain: (path) => ipcRenderer.send('popout:openMain', typeof path === 'string' ? path : null),
+      openAttachment: (url, name) => ipcRenderer.invoke('popout:openAttachment', String(url), String(name)) as Promise<boolean>,
+      setTitleBarColors: (background, symbols) => ipcRenderer.send('popout:titleBar', String(background), String(symbols))
+    }
+    contextBridge.exposeInMainWorld('zumibotPopout', popout)
   }
 } else if (origin !== '' && location.origin === origin) {
   // A remote page runs here: only the connected server's own origin gets the desktop bridge.
@@ -213,6 +242,11 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
       return () => void countCallbacks.delete(cb)
     }
   }
+  const openPathCallbacks = new Set<(path: string) => void>()
+  ipcRenderer.on('desktop:openPath', (_e, raw: unknown) => {
+    const path = safeOpenPath(raw) // checked again here, so the page only ever gets a safe app path
+    if (path !== null) for (const cb of [...openPathCallbacks]) cb(path)
+  })
   const bridge: DesktopBridge = {
     mode: (arg('mode') === 'local' ? 'local' : 'vps') as ServerMode,
     switchServer: () => ipcRenderer.send('desktop:switchServer'),
@@ -244,15 +278,22 @@ if (location.protocol === 'file:' && arg('sync-page') === '1') {
         if (patch?.agents !== undefined) send.agents = patch.agents
         if (patch?.startAtLogin !== undefined) send.startAtLogin = patch.startAtLogin
         if (patch?.voiceHotkey !== undefined) send.voiceHotkey = patch.voiceHotkey
+        if (patch?.liveListening !== undefined) send.liveListening = patch.liveListening
         return ipcRenderer.invoke('desktop:islandSet', send) as Promise<IslandSettings>
       },
-      renameAgent: (from, to) => ipcRenderer.send('desktop:islandRename', String(from), String(to))
+      renameAgent: (from, to) => ipcRenderer.send('desktop:islandRename', String(from), String(to)),
+      reportWake: (usable) => ipcRenderer.send('desktop:wakeUsable', usable === true)
     },
     onIslandOpen(cb) {
       islandOpenCallbacks.add(cb)
       return () => void islandOpenCallbacks.delete(cb)
     },
-    fleet
+    fleet,
+    openChatWindow: (chatId) => ipcRenderer.send('desktop:openChatWindow', String(chatId)),
+    onOpenPath(cb) {
+      openPathCallbacks.add(cb)
+      return () => void openPathCallbacks.delete(cb)
+    }
   }
   contextBridge.exposeInMainWorld('zumibotDesktop', bridge)
 }

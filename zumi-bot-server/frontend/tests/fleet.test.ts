@@ -80,7 +80,12 @@ describe('buildReport', () => {
       } as unknown as ChatMeta['group'],
       workflow: { workflowId: 'w', runId: 'r', stepId: 's', name: 'Deploy' }
     })
-    const r = buildReport({ entries: [cardEntry('c1', 'i1')], chats: [room], agents: [agent('deployer'), agent('other'), agent('third')], ...flags })
+    const r = buildReport({
+      entries: [cardEntry('c1', 'i1')],
+      chats: [room],
+      agents: [agent('deployer'), agent('other'), agent('third')],
+      ...flags
+    })
     expect(r.chats[0]).toEqual({
       id: 'c1',
       agentName: '',
@@ -143,6 +148,42 @@ describe('buildReport', () => {
     for (let i = 100; i < 105; i++) expect(keys).not.toContain(`c1:i${i}`)
   })
 
+  it('keeps Agent Coach suggestions on their own server and counts them, so home shows them as a line', () => {
+    const coach = {
+      kind: 'coach',
+      key: 'coach:p1',
+      since: 5,
+      entry: {
+        proposal: {
+          id: 'p1',
+          chatId: 'c1',
+          chatTitle: 'Chat c1',
+          agent: 'deployer',
+          quote: 'q',
+          rule: 'r',
+          target: 'agent',
+          scope: 'deployer',
+          createdAt: 5,
+          status: 'pending',
+          updatedAt: 5
+        },
+        previews: [
+          { target: 'agent', label: 'deployer.md', path: '/home/me/.claude/agents/deployer.md', before: 'private prompt text', hash: 'h' }
+        ]
+      }
+    } as WaitingEntry
+    const r = buildReport({ entries: [coach, cardEntry('c1', 'i1')], chats: [chat('c1')], agents: [agent('deployer')], ...flags })
+    expect(r.counts.waiting).toBe(2)
+    expect(r.waiting.map((w) => (w as { key: string }).key)).toEqual(['c1:i1'])
+    expect(JSON.stringify(r)).not.toContain('private prompt text')
+    const m = mergeForeign(
+      [],
+      [{ serverId: 's2', label: 'Mac', v: FLEET_V, count: r.counts.waiting, entries: r.waiting, chats: r.chats, agents: r.agents }]
+    )
+    expect(m.entries.map((e) => e.key)).toEqual(['s2/c1:i1'])
+    expect(m.lines).toEqual([{ serverId: 's2', label: 'Mac', count: 1, reason: 'size' }])
+  })
+
   it('output passes checkFleetReport', () => {
     const entries = [
       cardEntry('c1', 'i1', 5),
@@ -155,7 +196,18 @@ describe('buildReport', () => {
           id: 'h1',
           ts: 6,
           agent: 'deployer',
-          handoff: { id: 'h1', profileId: 'p', generation: 'g', chatId: 'c1', turnId: 't', site: 'example.com', reason: 'Log in', createdAt: 6, agent: 'deployer', status: 'pending' }
+          handoff: {
+            id: 'h1',
+            profileId: 'p',
+            generation: 'g',
+            chatId: 'c1',
+            turnId: 't',
+            site: 'example.com',
+            reason: 'Log in',
+            createdAt: 6,
+            agent: 'deployer',
+            status: 'pending'
+          }
         },
         since: 6
       },
@@ -195,7 +247,10 @@ describe('buildReport', () => {
     expect(report.waiting).toHaveLength(4)
     expect(checkFleetReport(JSON.parse(JSON.stringify(report)))).toEqual({ report, oversize: false })
     // And home takes every kind it built: the merge's per-kind check must not refuse a real entry.
-    const m = mergeForeign([], [{ serverId: 's2', label: 'Mac', v: FLEET_V, count: 4, entries: report.waiting, chats: report.chats, agents: report.agents }])
+    const m = mergeForeign(
+      [],
+      [{ serverId: 's2', label: 'Mac', v: FLEET_V, count: 4, entries: report.waiting, chats: report.chats, agents: report.agents }]
+    )
     expect(m.entries).toHaveLength(4)
     expect(m.lines).toEqual([])
   })
@@ -244,12 +299,24 @@ describe('ownerAnswer', () => {
   })
 
   it('returns the entry and parsed answer', () => {
-    expect(ownerAnswer(entries, 'c1:i1', { kind: 'card', reply: 'deny' })).toEqual({ entry: entries[0], answer: { kind: 'card', reply: 'deny' } })
+    expect(ownerAnswer(entries, 'c1:i1', { kind: 'card', reply: 'deny' })).toEqual({
+      entry: entries[0],
+      answer: { kind: 'card', reply: 'deny' }
+    })
   })
 })
 
 const server = (over: Record<string, unknown> = {}): FleetWaiting =>
-  ({ serverId: 's2', label: 'Mac', v: FLEET_V, count: 1, entries: [cardEntry('c9', 'i1')], chats: [fleetChat('c9')], agents: [], ...over }) as FleetWaiting
+  ({
+    serverId: 's2',
+    label: 'Mac',
+    v: FLEET_V,
+    count: 1,
+    entries: [cardEntry('c9', 'i1')],
+    chats: [fleetChat('c9')],
+    agents: [],
+    ...over
+  }) as FleetWaiting
 
 describe('mergeForeign', () => {
   it("namespaces keys and keeps each server's chats", () => {
@@ -265,8 +332,17 @@ describe('mergeForeign', () => {
   })
 
   it('fills the agent fields a card does not read', () => {
-    const m = mergeForeign([], [server({ agents: [{ name: 'deployer', color: 'blue', icon: 'rocket', builtIn: false, provider: 'codex' }] })])
-    expect(m.origins.get('s2/c9:i1')!.agents[0]).toMatchObject({ name: 'deployer', filePath: '', description: '', error: null, provider: 'codex' })
+    const m = mergeForeign(
+      [],
+      [server({ agents: [{ name: 'deployer', color: 'blue', icon: 'rocket', builtIn: false, provider: 'codex' }] })]
+    )
+    expect(m.origins.get('s2/c9:i1')!.agents[0]).toMatchObject({
+      name: 'deployer',
+      filePath: '',
+      description: '',
+      error: null,
+      provider: 'codex'
+    })
   })
 
   it('turns a version mismatch into one line', () => {
@@ -287,7 +363,14 @@ describe('mergeForeign', () => {
   it('fills a foreign room to a full group, with nothing from the sender but its members', () => {
     const room = { ...fleetChat('c9'), agentName: '', group: { members: ['a', 'b'], sessions: { a: 'evil' } } }
     const m = mergeForeign([], [server({ chats: [room] })])
-    expect(m.origins.get('s2/c9:i1')!.chats[0].group).toEqual({ members: ['a', 'b'], sessions: {}, seen: {}, role: '', active: [], queue: [] })
+    expect(m.origins.get('s2/c9:i1')!.chats[0].group).toEqual({
+      members: ['a', 'b'],
+      sessions: {},
+      seen: {},
+      role: '',
+      active: [],
+      queue: []
+    })
   })
 
   it('drops an entry missing what its card reads, and keeps the first of a repeated key', () => {
@@ -305,7 +388,10 @@ describe('mergeForeign', () => {
   })
 
   it('drops a malformed foreign entry without a line', () => {
-    const m = mergeForeign([], [server({ entries: [{ kind: 'card', since: 1 }, { key: 'x', kind: 'nope', since: 1 }, cardEntry('c9', 'i1')], count: 3 })])
+    const m = mergeForeign(
+      [],
+      [server({ entries: [{ kind: 'card', since: 1 }, { key: 'x', kind: 'nope', since: 1 }, cardEntry('c9', 'i1')], count: 3 })]
+    )
     expect(m.entries.map((e) => e.key)).toEqual(['s2/c9:i1'])
     expect(m.lines).toEqual([])
   })
@@ -313,13 +399,19 @@ describe('mergeForeign', () => {
 
 describe('fleetLineText', () => {
   it('says the count and the way there', () => {
-    expect(fleetLineText({ serverId: 's2', label: 'Mac', count: 3, reason: 'version' })).toEqual({ text: '3 waiting on Mac', button: 'Open on Mac →' })
+    expect(fleetLineText({ serverId: 's2', label: 'Mac', count: 3, reason: 'version' })).toEqual({
+      text: '3 waiting on Mac',
+      button: 'Open on Mac →'
+    })
   })
 })
 
 describe('inboxCount', () => {
   it('counts own, foreign and line items', () => {
-    const m = mergeForeign([cardEntry('c1', 'i1'), cardEntry('c1', 'i2')], [server(), { serverId: 's3', label: 'VPS', v: FLEET_V + 1, count: 3, entries: [], chats: [], agents: [] }])
+    const m = mergeForeign(
+      [cardEntry('c1', 'i1'), cardEntry('c1', 'i2')],
+      [server(), { serverId: 's3', label: 'VPS', v: FLEET_V + 1, count: 3, entries: [], chats: [], agents: [] }]
+    )
     expect(inboxCount(m)).toBe(6)
   })
 })

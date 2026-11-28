@@ -35,6 +35,8 @@ import { offersRunWorkflow, type SendNotice } from '../state/sendNotices'
 import { routeSend } from '../state/sideQuestions'
 import { askableAgents } from '../state/agentAsk'
 import { displayName } from '@zumibot/shared/frontmatter'
+import type { RefTarget } from '@zumibot/shared/refs'
+import type { TodoItem } from '@zumibot/shared/todos'
 import type { AgentSummary, ChatMeta, GitStatus, GroupInfo } from '@zumibot/shared/types'
 import { BotIcon } from './BotIcon'
 import { Caret } from './Caret'
@@ -70,8 +72,11 @@ import { useEngineCommands } from '../net/useEngineCommands'
 import { coldNoticeShown } from '../state/contextMeter'
 import { chatCaps, cliMissing, missingFeaturesTitle, roomMissingFeaturesTitle } from '../state/agentEngine'
 import { TasksTray } from './TasksTray'
+import { LaterTray } from './LaterTray'
 import { ReplyOptions } from './ReplyOptions'
 import { PausingLine } from './PausingLine'
+import { MakeRepeatableMenu } from './MakeRepeatableMenu'
+import { canMakeRepeatable, repeatableKinds, type RepeatablePick } from '../state/makeRepeatable'
 
 interface Props {
   chat: ChatMeta
@@ -96,6 +101,10 @@ interface Props {
   claudeFound: boolean
   /** The workflows `/run-workflow ` lists in the box. */
   workflows: readonly { id: string; name: string }[]
+  /** What the box's `#` lists: every chat and board card. */
+  refs: { chats: readonly ChatMeta[]; cards: readonly TodoItem[] }
+  /** A `#` pick: stages the chat's or card's snapshot as a file in this chat's draft. */
+  onAddRef: (ref: RefTarget, title: string) => void
   /** What Codex reports here; undefined until it answers. A Codex chat's composer waits on codex, never on claude. */
   codexInfo?: CodexInfo
   /** The socket is down: sending waits for the reconnect. */
@@ -138,10 +147,15 @@ interface Props {
   onMarkUnread: (itemId: string) => void
   /** Opens Export with an agent message's reply picked. */
   onExportReply: (itemId: string) => void
+  /** Opens an agent message's Turn X-ray in the side panel. */
+  onXrayReply: (itemId: string) => void
   /** Removes a queued message before it is sent; resolves false when that failed. */
   onDropTask: (taskId: string) => Promise<boolean>
   /** Sends a queued message now; offered only while the queue holds its tasks (a paused group, or a held chat). */
   onSendTask: (taskId: string) => Promise<boolean>
+  /** The Later tray's × and Send now on a /later message; each resolves false when it failed. */
+  onLaterCancel: (id: string) => Promise<boolean>
+  onLaterNow: (id: string) => Promise<boolean>
   /** Compacts the agent's context (a room: the member's); a failure is shown through the chat's send error. */
   onCompact: (note: string, agent?: string) => void
   /** A single chat back on its agent's own model (a command had started it on another). */
@@ -166,6 +180,8 @@ interface Props {
   onOpenSide: (id: string) => void
   /** A room: opens the Clone room dialog. */
   onCloneRoom: () => void
+  /** Make repeatable: hands the finished chat to Zumi Bot as the picked kind. */
+  onMakeRepeatable: (pick: RepeatablePick) => void
   /** A cloned room's handoff card: whether the room it came from is still listed, and opening it. */
   handoffSourceExists: boolean
   onOpenHandoffSource: () => void
@@ -198,6 +214,8 @@ interface Props {
    * cold notice or workflow bar; the history, older pages and the New line stay.
    */
   compact?: boolean
+  /** A popout window: its own header (App) names the chat and holds the side panel's icon, so this row does not. */
+  popout?: boolean
 }
 
 // Stable, so the island's list does not see a new array on every render.
@@ -310,6 +328,8 @@ export function ChatView({
   toolsOpen,
   claudeFound,
   workflows,
+  refs,
+  onAddRef,
   codexInfo,
   offline,
   onDraftChange,
@@ -339,8 +359,11 @@ export function ChatView({
   onFork,
   onMarkUnread,
   onExportReply,
+  onXrayReply,
   onDropTask,
   onSendTask,
+  onLaterCancel,
+  onLaterNow,
   onCompact,
   onSetModel,
   onSetPermissionMode,
@@ -355,6 +378,7 @@ export function ChatView({
   sides,
   onOpenSide,
   onCloneRoom,
+  onMakeRepeatable,
   handoffSourceExists,
   onOpenHandoffSource,
   askedSourceExists,
@@ -371,7 +395,8 @@ export function ChatView({
   git,
   changesOpen,
   onToggleChanges,
-  compact = false
+  compact = false,
+  popout = false
 }: Props) {
   // The row over the chat names it (its agent or members, then its title) and holds the side panel's icon: Files and the
   // browser are chosen inside the panel. On a small screen the mobile bar (App) does both, so this row shows only for
@@ -407,28 +432,33 @@ export function ChatView({
     </div>
   )
   const title = chatTitle(chat, agents)
+  const repeatKinds = repeatableKinds(chat, agents)
   const titleIcon = chat.group ? (
     <MemberStack agents={memberAgents(chat.group.members, agents)} size={22} working={workingMembers(chat)} max={3} />
   ) : agent ? (
     <BotIcon icon={agent.icon} color={agent.error === null ? agent.color : null} builtIn={agent.builtIn} working={false} size={22} />
   ) : null
-  const top = narrow ? (
-    archivedNote && <div className="chat-top">{archivedNote}</div>
-  ) : (
-    <>
-      <div className="chat-top">
-        <div className="chat-title" data-testid="chat-title">
-          {titleIcon}
-          <h1 className="chat-title-text" data-tip={title}>
-            {title}
-          </h1>
+  const top =
+    narrow || popout ? (
+      archivedNote && <div className="chat-top">{archivedNote}</div>
+    ) : (
+      <>
+        <div className="chat-top">
+          <div className="chat-title" data-testid="chat-title">
+            {titleIcon}
+            <h1 className="chat-title-text" data-tip={title}>
+              {title}
+            </h1>
+          </div>
+          {!compact && onOpenProcesses && <ProcessMark mark={processMark} onOpen={onOpenProcesses} />}
+          {!compact && repeatKinds.length > 0 && (
+            <MakeRepeatableMenu kinds={repeatKinds} disabled={!canMakeRepeatable(chat, agents)} onPick={onMakeRepeatable} />
+          )}
+          <SidePanelToggle open={sideOpen} onToggle={onToggleSide} />
         </div>
-        {!compact && onOpenProcesses && <ProcessMark mark={processMark} onOpen={onOpenProcesses} />}
-        <SidePanelToggle open={sideOpen} onToggle={onToggleSide} />
-      </div>
-      {archivedNote && <div className="chat-top">{archivedNote}</div>}
-    </>
-  )
+        {archivedNote && <div className="chat-top">{archivedNote}</div>}
+      </>
+    )
   // The trays the user collapsed: remembered per browser, the same in every chat.
   const [collapsed, setCollapsed] = useState(() => loadSet(TRAYS_KEY))
   const toggleTray = (tray: TrayName): void => {
@@ -495,6 +525,8 @@ export function ChatView({
   // moderator's (Claude); its controls follow its members' engines (chatCaps).
   const engine = chatEngine(chat, agents)
   const caps = chatCaps(chat, agents)
+  // The `#` list is off in the island, and in an AG-UI chat (it takes no attachments).
+  const composerRefs = compact || engine === 'ag-ui' ? undefined : { ...refs, current: chat.id }
   // The chat's own CLI: codex for a Codex chat, claude for every other.
   const missingCli = cliMissing(engine, claudeFound, codexInfo)
   const cliFound = missingCli === null
@@ -586,7 +618,7 @@ export function ChatView({
       onSwitchVersion={onSwitchVersion}
       onFork={onFork}
       onMarkUnread={onMarkUnread}
-      {...(compact ? {} : { onExport: onExportReply })}
+      {...(compact ? {} : { onExport: onExportReply, onXray: onXrayReply })}
       // A room's running turns are drawn after its finished ones and move when they end, so the line is looked for among those.
       newLineBefore={newLineItem(chat.group ? threadItems(state.items) : state.items, since, (state.start ?? 0) > 0)}
       showRequest={showRequest}
@@ -614,6 +646,17 @@ export function ChatView({
       onToggle={() => toggleTray('tasks')}
       onDrop={onDropTask}
       onSend={tasksHeld(chat, state.items) && !offline && cliFound ? sendTask : null}
+    />
+  )
+
+  // Over the tasks: those go next, these at their own times.
+  const laterTray = (chat.later?.length ?? 0) > 0 && (
+    <LaterTray
+      later={chat.later ?? []}
+      open={!collapsed.has('later')}
+      onToggle={() => toggleTray('later')}
+      onCancel={onLaterCancel}
+      onSendNow={!offline && cliFound ? onLaterNow : null}
     />
   )
 
@@ -673,6 +716,7 @@ export function ChatView({
         {cold}
         {chat.pause === 'pausing' && chat.inFlight && <PausingLine running={runningAgents} />}
         {/* Right over the box: the queued messages read as what goes next from it. */}
+        {laterTray}
         {tasksTray}
         <Composer
           label={GROUP_LABEL}
@@ -690,6 +734,9 @@ export function ChatView({
           runWorkflow={offersRunWorkflow({ compact })}
           workflows={workflows}
           noRunWorkflow={compact ? ISLAND_RUN_WORKFLOW_NOTICE : undefined}
+          refs={composerRefs}
+          refAgents={agents}
+          onAddRef={onAddRef}
           onDraftChange={onDraftChange}
           onSend={send}
           files={files}
@@ -729,6 +776,7 @@ export function ChatView({
       {list}
       {cold}
       {chat.pause === 'pausing' && chat.inFlight && <PausingLine running={runningAgents} />}
+      {laterTray}
       {tasksTray}
       <Composer
         label={`Message ${displayName(agent.name)}`}
@@ -748,6 +796,9 @@ export function ChatView({
         runWorkflow={offersRunWorkflow({ compact })}
         workflows={workflows}
         noRunWorkflow={compact ? ISLAND_RUN_WORKFLOW_NOTICE : undefined}
+        refs={composerRefs}
+        refAgents={agents}
+        onAddRef={onAddRef}
         onDraftChange={onDraftChange}
         onSend={send}
         files={files}
