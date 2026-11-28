@@ -32,7 +32,7 @@ describe('prerendered pages', () => {
     expect(html).toContain('<h1>Chat with your Claude Code agents, alone or together.</h1>')
     const text = textOf(html)
     expect(text).toContain('Your Claude Code setup, working as a team.')
-    expect(text).toContain('ZumiBot runs the real Claude Code for every reply')
+    expect(text).toContain('ZumiBot is a free chat app for Claude Code agents that you run yourself')
     expect(text).toContain('Or keep it on a server.')
     for (const id of SCENES) expect(html).toContain(`data-scene="${id}"`)
     expect(html.match(/<h2\b/g)?.length ?? 0).toBeGreaterThanOrEqual(SCENES.length)
