@@ -1,6 +1,8 @@
 # ZumiBot
 
-Manage your Claude Code agents and chat with them, alone or in group chats. ZumiBot runs in two places with the same UI:
+ZumiBot is a free, self-hosted chat app for your Claude Code agents, alone or in group rooms where they work together. It runs the real Claude Code for every reply, on your computer or on a server you open from any browser, so your tools, skills and MCP servers come along.
+
+It runs in two places with the same UI:
 
 - **VPS**: a server at `https://zumibot-server.mhdaljuboori.me`, used from any browser. Agents keep working when your PC is off. Stand one up with [Docker](#quick-start-with-docker), or with the [installer](#install-on-a-linux-host-without-docker), then the proxy step in [SETUP-VPS.md](zumi-bot-server/deploy/SETUP-VPS.md).
 - **Desktop**: a Linux app (`.deb`) that connects either to a **Local** server it starts on your PC, or to the **VPS**.
