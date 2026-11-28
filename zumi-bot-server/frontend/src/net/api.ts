@@ -237,6 +237,13 @@ export function createApi(
       seen: (at) => call('inbox:seen', at),
       onChanged: (cb) => rpc.on('inbox:changed', () => cb())
     },
+    coach: {
+      list: () => call('coach:list'),
+      apply: (id, target, rule, hash) => call('coach:apply', id, target, rule, hash),
+      dismiss: (id) => call('coach:dismiss', id),
+      undo: (id) => call('coach:undo', id),
+      onChanged: (cb) => rpc.on('coach:changed', () => cb())
+    },
     jev: {
       status: () => call('jev:status'),
       setKey: (key) => call('jev:setKey', key),

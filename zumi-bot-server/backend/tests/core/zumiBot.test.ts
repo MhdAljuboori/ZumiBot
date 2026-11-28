@@ -47,6 +47,12 @@ describe('zumiBot', () => {
     expect(text).toContain("Use Keep only when the user wants to read the step's chat afterward.")
   })
 
+  it('zumiBotContent tells Zumi Bot never to change coach', () => {
+    const text = zumiBotContent('/tmp/agents-x')
+    const lists = text.match(/Never add, change or remove `serversOff`, `skillsOff`, `plugins`, `mcpServers`, `hooks` or `coach`/g)
+    expect(lists).toHaveLength(2)
+  })
+
   it('content parses as the built-in agent', () => {
     const parsed = parseAgent(zumiBotContent('/tmp/agents-x'))
     expect(parsed.ok && parsed.fields).toMatchObject({ name: 'zumi-bot', tools: null, model: null, color: null, icon: null })
@@ -343,7 +349,7 @@ describe('zumiBot', () => {
 
   it('never touches the extension keys when editing or making friendly', () => {
     const text = zumiBotContent('/tmp/agents-x')
-    const sentence = 'Never add, change or remove `serversOff`, `skillsOff`, `plugins`, `mcpServers` or `hooks` in an agent file'
+    const sentence = 'Never add, change or remove `serversOff`, `skillsOff`, `plugins`, `mcpServers`, `hooks` or `coach` in an agent file'
     const editing = text.slice(text.indexOf('## Editing an agent'), text.indexOf('To rename an agent:'))
     expect(editing).toContain(sentence)
     const section = text.slice(text.indexOf('## Making an existing agent ZumiBot friendly'), text.indexOf('## Deleting an agent'))

@@ -53,6 +53,7 @@ import { InboxPage } from './components/InboxPage'
 import { InboxMessages } from './components/InboxMessages'
 import { InboxWaiting } from './components/InboxWaiting'
 import { useInboxMessages, useMarkInboxSeen } from './net/useInboxMessages'
+import { useCoach } from './net/useCoach'
 import { useWorkflowApprovals } from './net/useWorkflowApprovals'
 import { useInboxHolds } from './useInboxHolds'
 import {
@@ -2190,6 +2191,8 @@ export default function App() {
   // The Inbox: messages feed the rail dot always; the page holds the seenAt it opened with, so what was new stays marked
   // while it is read, and marks the Inbox seen once it shows on a visible tab.
   const inbox = useInboxMessages(connection === 'connected' && islandBridge === null)
+  // The Agent Coach's suggestions: they wait in the Inbox like a card, so the rail counts them and the page lists them.
+  const coach = useCoach(connection === 'connected' && islandBridge === null)
   const inboxShown = inboxPage !== null && settings === null
   // Seen only while the Messages section itself shows (spec goal 14), not under the Waiting chip.
   const inboxMessagesShown = inboxShown && inboxFilter !== 'waiting'
@@ -2229,9 +2232,10 @@ export default function App() {
         pendingByChat: approvals,
         itemsOf: (id) => chatViews[id]?.items,
         approvals: workflowApprovals,
-        cards: board.board?.open ?? []
+        cards: board.board?.open ?? [],
+        coach: coach.entries
       }),
-    [chats, approvals, chatViews, workflowApprovals, board.board]
+    [chats, approvals, chatViews, workflowApprovals, board.board, coach.entries]
   )
   const inboxWaitingCount = inboxEntries.length
   const inboxHolds = useInboxHolds()
@@ -2577,6 +2581,15 @@ export default function App() {
     }
     if (entry.kind === 'todo' && a.kind === 'todo') {
       return api.todos.answer(entry.item.id, a.answers)
+    }
+    if (entry.kind === 'coach' && a.kind === 'coach') {
+      const id = entry.entry.proposal.id
+      const sending = a.action === 'apply' ? api.coach.apply(id, a.target, a.rule, a.hash) : api.coach.dismiss(id)
+      // A failure broadcasts nothing: ask again so the card shows the fresh preview with the error.
+      return sending.catch((e: unknown) => {
+        coach.reload()
+        throw e
+      })
     }
     if (entry.kind === 'card' && a.kind === 'card') {
       const chatId = entry.chatId
@@ -3067,6 +3080,9 @@ export default function App() {
                             chats={chats}
                             agents={agents}
                             lines={inboxHolds.lines}
+                            coach={coach.entries}
+                            onCoachReload={coach.reload}
+                            onCoachUndone={inboxHolds.release}
                             errors={inboxHolds.errors}
                             onAnswer={(e, a) => inboxHolds.hold(answeredLine(e, a, chats), sendInboxAnswer(e, a))}
                             onOpenChat={(chatId) => openFromInbox(chatId, null)}

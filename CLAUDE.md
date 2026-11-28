@@ -55,13 +55,13 @@ Feature detail lives in `docs/architecture/`, one doc per area. Before changing 
 
 - [Engines](docs/architecture/engines.md): `core/engines/`, `shared/src/engine.ts`
 - [Protocol engines](docs/architecture/protocol-engines.md): ACP and AG-UI, `core/acp/`, `core/agui/`
-- [E2E suites, probes and smoke runs](docs/architecture/e2e.md): `zumi-bot-server/e2e/`, any `e2e:*` script, fake CLIs in `backend/tests/fixtures/`
+- [E2E suites and probes](docs/architecture/e2e.md): `zumi-bot-server/e2e/`, any `e2e:*` script, fake CLIs in `backend/tests/fixtures/`
 - [Updates and showcase](docs/architecture/updates.md): `core/update/`, `shared/src/update.ts`, `Update*.tsx`, `useUpdate.ts`, `zumi-bot-site/`, `CHANGELOG.md`, `release.yml`
 - [User docs](docs/architecture/user-docs.md): `zumi-bot-docs/`; a change users can see updates its page there
 - [Deploy and sync](docs/architecture/deploy-and-sync.md): `zumi-bot-server/deploy/`, desktop `sync*.ts`
-- [Install and first-run setup](docs/architecture/install.md): `setupServer.ts`, `auth/setup*.ts`, `Dockerfile`, `install.sh`
+- [Install and setup](docs/architecture/install.md): `setupServer.ts`, `auth/setup*.ts`, `Dockerfile`, `install.sh`
 - [Codex agents](docs/architecture/codex.md): `core/codex/`, `shared/src/engine.ts`, anything engine-aware (`provider: codex`)
-- [Git worktrees and the git chip](docs/architecture/worktrees.md): `core/git/`, `shared/src/worktree.ts`, `GitChip.tsx`, `GitChangesPanel.tsx`, `useGitStatus.ts`, `state/gitStatus.ts`
+- [Git worktrees](docs/architecture/worktrees.md): `core/git/`, `shared/src/worktree.ts`, `GitChip.tsx`, `GitChangesPanel.tsx`, `useGitStatus.ts`, `state/gitStatus.ts`
 - [Review loop](docs/architecture/review-loop.md): `core/attempts/`, `core/github/`
 - [Edit, Resend, Fork](docs/architecture/edit-resend-fork.md): `versions.ts`, `fork.ts`, `sessionPoints.ts`, version switcher
 - [Mid-turn messages](docs/architecture/mid-turn-messages.md): `steer.ts`, `sendKeys.ts`
@@ -70,13 +70,13 @@ Feature detail lives in `docs/architecture/`, one doc per area. Before changing 
 - [Chat mode and effort](docs/architecture/chat-mode-and-effort.md): `shared/src/chatRun.ts`, `runPickers.ts`, `ChoicePicker.tsx`, Plan mode's approval
 - [`/btw` side questions](docs/architecture/side-questions.md): `core/btw/`, `SidePanel.tsx`, `SideThreadView.tsx`
 - [Thinking](docs/architecture/thinking.md): `thinkingDisplay.ts` (`--thinking-display`), `ThoughtRow.tsx`, `thought`, `thoughtBy`
-- [Context meter, Compact and keep warm](docs/architecture/context-and-compact.md): `ContextMeter.tsx`, `ColdNotice.tsx`, `keepWarm.ts`, Compact
+- [Context and Compact](docs/architecture/context-and-compact.md): `ContextMeter.tsx`, `ColdNotice.tsx`, `keepWarm.ts`, Compact
 - [App shell UI](docs/architecture/ui.md): `Settings.tsx`, `Rail.tsx`, `CommandPalette.tsx`, `FileViewer.tsx`, `ToolCallRow`, `agentNames.ts`, `liveTurns`, `SidePanelMenu`, `state/sidePanel.ts`
 - [Routines](docs/architecture/routines.md): `core/routines/`, `core/hooks/`, `RoutineEditor.tsx`
 - [Workflows](docs/architecture/workflows.md): `core/workflows/`, `shared/src/workflow*.ts`, `WorkflowEditor.tsx`, `StepInspector.tsx`, `TriggerInspector.tsx`, `net/useWorkflows.ts`, `workflowEvents.ts`, `fileWatchers.ts`, `mailWatchers.ts`, `shared/src/runWorkflow.ts` (`/run-workflow`)
-- [HTTP, Transform, Sub-workflow, failure path, Room step and routine parity](docs/architecture/workflow-steps.md): `httpCalls.ts`, `httpStep.ts`, `workflowRooms.ts`, `stepRules.ts`, `workflowChat.ts`, `freshStart.ts`
-- [Workflow canvas, notes and groups](docs/architecture/workflow-canvas.md): `WorkflowCanvas.tsx`, `state/workflow*.ts`, `WorkflowNotes.tsx`, `WorkflowGroups.tsx`
-- [Saved history of workflows and routines](docs/architecture/definition-history.md): `core/history/`, `HistoryDialog.tsx`
+- [Workflow steps](docs/architecture/workflow-steps.md): `httpCalls.ts`, `httpStep.ts`, `workflowRooms.ts`, `stepRules.ts`, `workflowChat.ts`, `freshStart.ts`
+- [Workflow canvas](docs/architecture/workflow-canvas.md): `WorkflowCanvas.tsx`, `state/workflow*.ts`, `WorkflowNotes.tsx`, `WorkflowGroups.tsx`
+- [Saved history](docs/architecture/definition-history.md): `core/history/`, `HistoryDialog.tsx`
 - [Usage](docs/architecture/usage.md): `core/usage/`, `UsageView.tsx`, `CostChip.tsx`, `pricing.ts`
 - [Jev](docs/architecture/jev.md): `core/jev/`, `JevSettings.tsx`
 - [Notifications](docs/architecture/notifications.md): `core/notify/`, service worker, `NotificationsSettings.tsx`
@@ -88,7 +88,7 @@ Feature detail lives in `docs/architecture/`, one doc per area. Before changing 
 - [Pause and Resume](docs/architecture/pause-resume.md): `pause*.ts`, `chatTmp.ts`, Pause/Resume UI
 - [Spend caps](docs/architecture/spend-caps.md): `core/caps/`, `shared/src/spendCaps.ts`, `SpendCapInput.tsx`, `dailySpendCap:`
 - [Usage limit waits](docs/architecture/usage-limit-waits.md): `limitResumes.ts`, `limitNotice.ts`
-- [Unread markers and Archive](docs/architecture/unread-and-archive.md): `readMarks.ts`, `unread.ts`, `archive.ts`, `ArchivedNav.tsx`
+- [Unread and Archive](docs/architecture/unread-and-archive.md): `readMarks.ts`, `unread.ts`, `archive.ts`, `ArchivedNav.tsx`
 - [Message search](docs/architecture/message-search.md): `core/search/`, `shared/src/search.ts`, `MessageHits.tsx`
 - [Hive recall](docs/architecture/recall.md): `core/recall/`, `shared/src/recall.ts`
 - [Chat export](docs/architecture/chat-export.md): `core/export/`, `chatExport.ts`, `ExportDialog.tsx`
@@ -98,7 +98,8 @@ Feature detail lives in `docs/architecture/`, one doc per area. Before changing 
 - [Zumi Bot automations](docs/architecture/zumi-bot-automations.md): `core/automations/`, `zumiBot.ts` prompt
 - [Voice input](docs/architecture/voice-input.md): `core/voice/`, `useDictation.ts`
 - [Voice requests](docs/architecture/voice-conversations.md): `voiceTalk*`, `useVoiceTalk.ts`, `voiceRoute.ts`, `voiceTitle.ts`, `voiceWords.ts`, `VoiceTalkView.tsx`
-- [Agents, memory and remembered approvals](docs/architecture/agents.md): `core/agents/`, `core/memory/`, `approvalStore.ts`, Agent Studio
+- [Agent Coach](docs/architecture/agent-coach.md): `core/coach/`, `shared/src/coach.ts`, `Coach*.tsx`, `AgentCoachCard.tsx`
+- [Agents and memory](docs/architecture/agents.md): `core/agents/`, `core/memory/`, `approvalStore.ts`, Agent Studio
 - [Computer use](docs/architecture/computer-use.md): `core/desktop/`, `DesktopPanel.tsx`
 - [Browser audit tools](docs/architecture/browser.md): `core/browser/`
 - [Vault](docs/architecture/vault.md): `core/vault/`, `shared/src/vault.ts`, `deploy/vaultSync.mjs`, `VaultSettings.tsx`
@@ -108,7 +109,7 @@ Feature detail lives in `docs/architecture/`, one doc per area. Before changing 
 - [Servers, plugins, skills and hooks](docs/architecture/extensions.md): `core/extensions/`, `shared/src/extensions.ts`, `ExtensionsSettings.tsx`, `AgentLoadout.tsx`, `AgentOwnExtensions.tsx`, `state/extensions*.ts`, `extensionForms.ts`, `agentLoadout.ts`
 - [Auth](docs/architecture/auth.md): `backend/src/auth/`
 - [Data folder](docs/architecture/data.md): `ZUMIBOT_DATA_DIR`, any new file in the data dir
-- [Desktop shell, island and tray](docs/architecture/desktop-shell.md): `zumi-bot-desktop/src/`, `IslandView.tsx`, `state/island*.ts`, `IslandSettings.tsx`
+- [Desktop shell](docs/architecture/desktop-shell.md): `zumi-bot-desktop/src/`, `IslandView.tsx`, `state/island*.ts`, `IslandSettings.tsx`
 
 ## Testing notes
 

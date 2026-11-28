@@ -141,6 +141,8 @@ let wfRearmed: number
 let workflowsTold: number
 let inboxMessages: WorkflowMessages
 let inboxTold: unknown[]
+let coachTold: number
+let coachCalls: unknown[][]
 let search: SearchIndex
 const alpha: AgentSummary = {
   filePath: '/agents/alpha.md',
@@ -275,6 +277,8 @@ beforeEach(async () => {
   workflowsTold = 0
   inboxMessages = new WorkflowMessages(dir, () => 5000)
   inboxTold = []
+  coachTold = 0
+  coachCalls = []
   wfRunner = {
     run: vi.fn(async (w: Workflow, via: string) => ({
       id: 'wr1',
@@ -363,6 +367,16 @@ beforeEach(async () => {
     inbox: inboxMessages,
     inboxChanged: () => {
       inboxTold.push({})
+    },
+    coach: {
+      list: async () => [],
+      apply: async (...a) => void coachCalls.push(['apply', ...a]),
+      dismiss: async (...a) => void coachCalls.push(['dismiss', ...a]),
+      undo: async (...a) => void coachCalls.push(['undo', ...a]),
+      renameAgent: async (...a) => void coachCalls.push(['renameAgent', ...a])
+    },
+    coachChanged: () => {
+      coachTold++
     },
     codexInfo: async () => ({ found: true, models: ['gpt-x'] }),
     chats: store,
@@ -626,6 +640,10 @@ const KEPT = [
   'inbox:remove',
   'inbox:restore',
   'inbox:seen',
+  'coach:list',
+  'coach:apply',
+  'coach:dismiss',
+  'coach:undo',
   'jev:status',
   'jev:setKey',
   'jev:setSwitches',
@@ -668,6 +686,42 @@ const KEPT = [
 ]
 
 describe('createHandlers', () => {
+  describe('coach', () => {
+    it('coach:apply checks its arguments and broadcasts coach:changed', async () => {
+      await expect(h['coach:apply'](7, 'agent', 'Rule.', 'h')).rejects.toThrow('id must be a string')
+      await expect(h['coach:apply']('p1', 'agent', 7, 'h')).rejects.toThrow('rule must be a string')
+      await expect(h['coach:apply']('p1', 'agent', 'Rule.', null)).rejects.toThrow('hash must be a string')
+      expect(coachCalls).toEqual([])
+      expect(coachTold).toBe(0)
+      await h['coach:apply']('p1', 'project', 'Rule.', 'h')
+      expect(coachCalls).toEqual([['apply', 'p1', 'project', 'Rule.', 'h']])
+      expect(coachTold).toBe(1)
+    })
+    it('coach:apply refuses an unknown target', async () => {
+      await expect(h['coach:apply']('p1', 'repo', 'Rule.', 'h')).rejects.toThrow('target must be a coach target')
+      await expect(h['coach:apply']('p1', 7, 'Rule.', 'h')).rejects.toThrow(TypeError)
+      expect(coachCalls).toEqual([])
+      expect(coachTold).toBe(0)
+    })
+    it('coach:dismiss and coach:undo check the id and broadcast', async () => {
+      await expect(h['coach:dismiss'](1)).rejects.toThrow('id must be a string')
+      await expect(h['coach:undo'](1)).rejects.toThrow('id must be a string')
+      expect(coachTold).toBe(0)
+      await h['coach:dismiss']('p1')
+      await h['coach:undo']('p1')
+      expect(coachCalls).toEqual([
+        ['dismiss', 'p1'],
+        ['undo', 'p1']
+      ])
+      expect(coachTold).toBe(2)
+    })
+    it('agents:save moves the coach proposals to the new name and tells the tabs', async () => {
+      await h['agents:save']('/agents/old.md', 'raw')
+      expect(coachCalls).toEqual([['renameAgent', 'old', 'new']])
+      expect(coachTold).toBe(1)
+    })
+  })
+
   describe('inbox', () => {
     const msg = { id: 'm1', workflowId: 'w1', workflowName: 'Flow', runId: 'r1', stepName: 'Tell', title: 'Hello', at: 4000 }
     it('inbox:archive refuses a non-boolean on', async () => {

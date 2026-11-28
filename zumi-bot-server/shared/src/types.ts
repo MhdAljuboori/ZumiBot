@@ -17,6 +17,7 @@ import type { RoutineDef, SaveMeta, VersionSummary, WorkflowDef } from './defini
 import type { Routine, RoutineInput, RoutineRun, RoutinesSnapshot, WebhookCall } from './routines'
 import type { SidebarLayout } from './sidebarLayout'
 import type { InboxMessages, WorkflowApproval } from './inbox'
+import type { CoachEntry, CoachTarget } from './coach'
 import type { Port, Workflow, WorkflowInput, WorkflowRun, WorkflowRunSummary, WorkflowsSnapshot, WorkflowTrigger } from './workflows'
 
 export interface AgentSummary {
@@ -31,6 +32,7 @@ export interface AgentSummary {
   memory?: string // raw `memory:` scope; absent = off
   memoryLimit?: number // absent = default
   computerUse?: true // absent = off
+  coach?: false // absent = on
   provider?: Provider // absent = Claude
   model?: string // the file's `model:` as written; absent = inherit
   autoCompactWindow?: number // tokens at which its session compacts; absent = the CLI's own (near the model's window)
@@ -156,7 +158,7 @@ export interface QueuedTask {
   command?: SentCommand
   todo?: true // began with /todo or used a command that makes to-dos
   cardAsk?: import('./todos').CardAsk // a card comment that @mentioned the agent: the bubble shows the comment, the agent reads it inside the card's context (cardAskPrompt)
-  auto?: true // a routine's or workflow's message, not typed by the user
+  auto?: true // a routine's or background process's message, not typed by the user (workflow messages carry `workflowSent`)
   workflowSent?: WorkflowSent
   run?: RunMark // hidden from the user: the agent's result of a Run
   later?: number // a /later message: the time it was set for
@@ -211,6 +213,7 @@ export interface ChatMeta {
   pr?: ChatPr // the GitHub pull request opened from this chat's worktree branch (see review-loop.md); absent = none
   allowRules?: string[] // `Bash(<prefix>:*)` and `Read(//<folder>/**)` rules the user granted for this chat, passed to its turns outside Plan; absent = none
   suggested?: SuggestedReplies // the next messages offered for the reply ending at item `after` (replyOptions.ts); absent = none read yet
+  coach?: { after: string; at: number } // the last item the coach read through, and the chat's updatedAt then (agentCoach.ts); absent = never checked
 }
 
 /** What the reply reader offered: 1 option is the composer's placeholder, 2 or 3 are buttons; empty = asked, nothing to offer. */
@@ -475,6 +478,7 @@ export type ChatItem = (
       later?: number // written with /later: the time it was set for (the bubble's note)
       engine?: 'ag-ui'
       ack?: string // ZumiBot's line on what the agent is about to do (acknowledge.ts), drawn as the reply's first bubble; no agent reads it
+      auto?: true // a routine's or background process's message, not typed by the user (workflow messages carry `workflowSent`)
       steered?: true // sent into a running reply, which read it mid-turn: no Edit, Resend or Fork (it sits inside that reply)
     } // attachments absent = none; replyTo = the agent message's id; from = the asking agent's name when another agent asked this one; engine = a remote agent's turn ran on it, saved before its first request so a turn a crash cut short still reads as AG-UI's (foreignHistory); no other engine writes it
   | { type: 'assistant'; id: string; text: string; ts: number; agent?: string; turn?: string; cut?: SessionCut }
@@ -900,6 +904,13 @@ export interface ZumiBotApi {
     restore(id: string): Promise<void> // the Undo of remove; refused once the undo window has passed
     seen(at: number): Promise<void> // clamped to now on the server
     onChanged(cb: () => void): () => void // `inbox:changed` carries no text
+  }
+  coach: {
+    list(): Promise<CoachEntry[]> // waiting suggestions with a preview per target, and the ones still inside their Undo window
+    apply(id: string, target: CoachTarget, rule: string, hash: string): Promise<void> // refused when the file changed since the preview
+    dismiss(id: string): Promise<void>
+    undo(id: string): Promise<void>
+    onChanged(cb: () => void): () => void // `coach:changed` carries no text
   }
   jev: {
     status(): Promise<import('./jev').JevStatus>

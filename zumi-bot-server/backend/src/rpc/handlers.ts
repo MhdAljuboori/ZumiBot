@@ -3,6 +3,8 @@ import type { ChannelStore } from '../core/channels/channelStore'
 import { CHANNEL_PLATFORMS, isChannelPlatform, tokenShapeOk, type ChannelPlatform } from '@zumibot/shared/channels'
 import { isChannelToggles } from '@zumibot/shared/notify'
 import { randomBytes, randomUUID } from 'node:crypto'
+import type { CoachActions } from '../core/coach/coachActions'
+import { COACH_TARGETS, type CoachTarget } from '@zumibot/shared/coach'
 import type { AuditLog } from '../core/audit/auditLog'
 import { AUDIT_CAPS, AUDIT_PAGE_MAX, parseAuditFilter } from '@zumibot/shared/audit'
 import { mkdir, stat } from 'node:fs/promises'
@@ -244,6 +246,10 @@ export interface HandlerDeps {
   inbox: Pick<WorkflowMessages, 'list' | 'setArchived' | 'remove' | 'restore' | 'markSeen'>
   /** Tells every tab the Inbox changed (`inbox:changed`, an empty payload: the tab refetches). */
   inboxChanged(): void
+  /** The Agent Coach's suggestions; `renameAgent` moves an agent's proposals and switch entry with the agent. */
+  coach: Pick<CoachActions, 'list' | 'apply' | 'dismiss' | 'undo'> & { renameAgent(from: string, to: string): Promise<void> }
+  /** Tells every tab the suggestions changed (`coach:changed`, an empty payload: the tab refetches). */
+  coachChanged(): void
   /** Tells every tab an agent's remembered rules changed. */
   approvalsChanged(agent: string): void
   memory: { store: MemoryStore; turns: MemoryTurns; autoMemoryOff(): Promise<boolean> }
@@ -525,6 +531,11 @@ function botToken(platform: ChannelPlatform, v: unknown, app: unknown): { token:
     )
   }
   return { token, ...(appToken !== undefined ? { appToken } : {}) }
+}
+
+function coachTarget(v: unknown): CoachTarget {
+  if (typeof v !== 'string' || !(COACH_TARGETS as readonly string[]).includes(v)) throw new TypeError('target must be a coach target')
+  return v as CoachTarget
 }
 
 function bool(v: unknown, what: string): boolean {
@@ -1414,6 +1425,12 @@ export function createHandlers(d: HandlerDeps): Handlers {
           },
           (err) => console.error('renaming voice talk agent failed:', err instanceof Error ? err.message : 'unknown error')
         )
+        // Coach proposals and the agent's switch entry follow the agent; caught like voice.
+        await d.coach
+          .renameAgent(result.renamedFrom, result.name)
+          .then(d.coachChanged, (err) =>
+            console.error('renaming coach agent failed:', err instanceof Error ? err.message : 'unknown error')
+          )
         // Channel switches follow the agent; caught like voice.
         await d.channels?.store.renameAgent(result.renamedFrom, result.name).catch(() => console.error('renaming channel agents failed'))
         // Last and caught: a routines-store failure must not skip the renames above or fail a saved agent.
@@ -2294,6 +2311,19 @@ export function createHandlers(d: HandlerDeps): Handlers {
       // A client clock ahead of the server's must never mark later messages seen in advance.
       await d.inbox.markSeen(Math.min(at, Date.now()))
       d.inboxChanged()
+    },
+    'coach:list': () => d.coach.list(),
+    'coach:apply': async (id, target, rule, hash) => {
+      await d.coach.apply(str(id, 'id'), coachTarget(target), str(rule, 'rule'), str(hash, 'hash'))
+      d.coachChanged()
+    },
+    'coach:dismiss': async (id) => {
+      await d.coach.dismiss(str(id, 'id'))
+      d.coachChanged()
+    },
+    'coach:undo': async (id) => {
+      await d.coach.undo(str(id, 'id'))
+      d.coachChanged()
     },
     'usage:query': async (q) => {
       const o = (q && typeof q === 'object' ? q : {}) as Record<string, unknown>
