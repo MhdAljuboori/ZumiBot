@@ -67,6 +67,8 @@ import { SpendCaps } from './core/caps/spendCaps'
 import { RoutineRunner } from './core/routines/routineRunner'
 import { LimitResumes } from './core/chat/limitResumes'
 import { RoutineStore } from './core/routines/routineStore'
+import { PackService } from './core/packs/packService'
+import { agentSaveChecks } from './core/agents/agentSaveChecks'
 import { createScheduler } from './core/routines/scheduler'
 import { routineEditing } from './core/routines/routineEditing'
 import { HistoryStore } from './core/history/historyStore'
@@ -1996,6 +1998,38 @@ export async function startServer(
       channels.slack.chatPush(p)
     }
     notifyTargets = [channels.telegram.notifyTarget(), channels.slack.notifyTarget()]
+    // Agent packs (docs/architecture/agent-packs.md): export reads the real stores; the user skills folder follows CLAUDE_CONFIG_DIR as the CLI does.
+    const skillsRoot = join(process.env['CLAUDE_CONFIG_DIR'] || join(home, '.claude'), 'skills')
+    const packs = new PackService(
+      {
+        agents,
+        workflows: workflowStore,
+        routines: routineStore,
+        chats,
+        vault,
+        skillsRoot,
+        home: homedir(),
+        user: userInfo().username,
+        version: __SERVER_VERSION__,
+        now: () => Date.now()
+      },
+      {
+        // Import writes through the same editing code the editors use, and agents through the store (never `agents:save`, which
+        // records launch trust: a pack's launch stays unconfirmed).
+        agents,
+        workflows: workflowEdit,
+        routines: routineEdit,
+        vault,
+        chats,
+        skillsRoot,
+        stashRoot: join(dataDir, 'pack-stash'),
+        trash: (p) => trashPath(p, home, () => new Date()),
+        reservedNames: () => [ZUMI_BOT_NAME, ...OLD_BUILT_IN_NAMES],
+        saveChecks: (fields, o) => agentSaveChecks(fields, { caps: engineCaps, aguiEndpoint: { allowLocal: aguiAllowLocal() } }, o),
+        // Codes only: an error message may hold a path or a value of the pack.
+        log: (step, code) => console.error(`pack import failed at ${step}: ${code}`)
+      }
+    )
     const handlers = createHandlers({
       side,
       spendCaps,
@@ -2135,6 +2169,7 @@ export async function startServer(
       extensions,
       connectors,
       audit: auditLog,
+      packs,
       isolation,
       channels: { services: channels, store: channelStore }
     })
@@ -2247,7 +2282,8 @@ export async function startServer(
         cleaner
       },
       exports: { get: (id) => chats.get(id), loadItems: (id) => chats.loadItems(id), timeZone: () => settings.timeZone() },
-      audit: { each: (f) => auditLog.each(f) }
+      audit: { each: (f) => auditLog.each(f) },
+      packs
     })
     undo.push(async () => {
       hub.drain()

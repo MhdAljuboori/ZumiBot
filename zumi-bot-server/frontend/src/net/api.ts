@@ -290,6 +290,12 @@ export function createApi(
       setCap: (bytes) => call('audit:setCap', bytes),
       onChanged: (cb) => rpc.on('audit:changed', () => cb())
     },
+    packs: {
+      exportPlan: (agent) => call('packs:exportPlan', agent),
+      exportPreview: (req) => call('packs:exportPreview', req),
+      install: (token, choices) => call('packs:install', token, choices),
+      discard: (token) => call('packs:discard', token)
+    },
     isolation: {
       status: (fresh) => call('isolation:status', fresh ?? false),
       get: (agent) => call('isolation:get', agent),

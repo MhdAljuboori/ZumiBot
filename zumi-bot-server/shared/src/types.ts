@@ -951,6 +951,17 @@ export interface ZumiBotApi {
     setCap(bytes: number): Promise<import('./audit').AuditStatus>
     onChanged(cb: () => void): () => void
   }
+  // Agent packs (docs/architecture/agent-packs.md). The download itself is an HTTP route (GET /api/packs/export, packExportUrl); so is the upload for review (POST /api/packs/stage).
+  packs: {
+    /** What Export pack… offers for this agent: its skills, workflows and routines, what each pulls in, and its key names. */
+    exportPlan(agent: string): Promise<import('./agentPack').ExportPlan>
+    /** What the pack for this choice holds, as the importer will see it; a refusal comes back as `error`. */
+    exportPreview(req: import('./agentPack').ExportRequest): Promise<import('./agentPack').ExportPreview>
+    /** Installs the user's choices from a pack staged by `POST /api/packs/stage`. A refusal or failure is `{ ok: false, error }` (a fixed sentence); the pack stays staged for another try, and is dropped once installed. */
+    install(token: string, choices: import('./agentPackReview').PackChoices): Promise<import('./agentPack').InstallResult>
+    /** Drops a staged pack (the dialog was closed). */
+    discard(token: string): Promise<void>
+  }
   // Per-agent isolation (governance.md Part 2). Only these calls change it.
   isolation: {
     status(fresh?: boolean): Promise<import('./isolation').IsolationStatus> // fresh: check the machine again

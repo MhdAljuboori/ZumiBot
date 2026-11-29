@@ -2,6 +2,10 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## Unreleased
+
+- Share an agent as one file: in Agent Studio's More menu, **Export pack…** saves the agent with the skills, workflows and routines you pick as a `.zumipack`, and **Import agent pack…** in the New menu (or dropping the file on the agents list) shows everything in it that would run before anything is installed. Your keys and other secrets are never in a pack.
+
 ## v0.1.4 — 2026-11-27
 
 - A message you send into a running reply now gets its own short line confirming it, such as "Got it, I'll get only the unread notifications.", right under your message, so you see the agent took it before it carries on.

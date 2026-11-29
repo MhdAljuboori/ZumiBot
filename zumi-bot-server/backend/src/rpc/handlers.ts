@@ -4,6 +4,8 @@ import { CHANNEL_PLATFORMS, isChannelPlatform, tokenShapeOk, type ChannelPlatfor
 import { isChannelToggles } from '@zumibot/shared/notify'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { AuditLog } from '../core/audit/auditLog'
+import type { PackService } from '../core/packs/packService'
+import { PACK_TEXT, parseExportRequest } from '@zumibot/shared/agentPack'
 import { AUDIT_CAPS, AUDIT_PAGE_MAX, parseAuditFilter } from '@zumibot/shared/audit'
 import { mkdir, stat } from 'node:fs/promises'
 import { basename, isAbsolute, resolve } from 'node:path'
@@ -45,7 +47,6 @@ import {
   isolationRefusal,
   isRemoteAgent,
   markEngine,
-  spendCapRefusal,
   todoRefusal,
   type CodexInfo,
   type Engine,
@@ -76,9 +77,10 @@ import { isScratchRoot, scratchChild, scratchName } from '@zumibot/shared/scratc
 import { checkMemoryInput, effectiveLimit, isMemoryFileName } from '@zumibot/shared/memory'
 import type { ApprovalStore } from '../core/store/approvalStore'
 import { acpRecord, aguiRecord, type LaunchTrust } from '../core/acp/launchTrust'
-import { checkUrl, resolveTarget, type AguiLookup } from '../core/agui/aguiEndpoint'
+import type { AguiLookup } from '../core/agui/aguiEndpoint'
+import { agentSaveChecks } from '../core/agents/agentSaveChecks'
 import { AGUI_TEXT, type AguiLaunch, type AguiTestResult } from '@zumibot/shared/agui'
-import { ACP_TEXT, refusedArg, type AcpLaunch, type AcpTestResult } from '@zumibot/shared/acp'
+import { ACP_TEXT, type AcpLaunch, type AcpTestResult } from '@zumibot/shared/acp'
 import type { SidebarStore } from '../core/store/sidebarStore'
 import type { RoutineRunner } from '../core/routines/routineRunner'
 import { KEEP_WARM_CHAT_HOURS, KEEP_WARM_ROOM_HOURS, keepWarmOf } from '@zumibot/shared/keepWarm'
@@ -369,6 +371,8 @@ export interface HandlerDeps {
   connectors: Pick<ConnectorsService, 'list' | 'setAgent' | 'setRemember'>
   /** The audit log, read-only here apart from its cap; absent in tests that don't need it. */
   audit?: Pick<AuditLog, 'list' | 'get' | 'getFacets' | 'status' | 'verify' | 'setCap'>
+  /** Agent packs (export and import; the upload itself is an HTTP route); absent in tests that don't need them. */
+  packs?: Pick<PackService, 'exportPlan' | 'exportPreview' | 'choicesFor' | 'install' | 'discard'>
   // Agent isolation: only these UI calls change it; no agent tool or bridge reaches them.
   isolation?: Pick<IsolationService, 'get' | 'set' | 'rename' | 'status'>
 }
@@ -967,6 +971,11 @@ function skillInput(v: unknown): { name: string; description: string; body: stri
   return { name, description, body, ...(stamp === undefined ? {} : { stamp }) }
 }
 
+function packsOf(d: HandlerDeps): NonNullable<HandlerDeps['packs']> {
+  if (!d.packs) throw new Error('Agent packs are not available')
+  return d.packs
+}
+
 function auditOf(d: HandlerDeps): NonNullable<HandlerDeps['audit']> {
   if (!d.audit) throw new Error('The audit log is not available')
   return d.audit
@@ -1321,24 +1330,9 @@ export function createHandlers(d: HandlerDeps): Handlers {
       const from = original === null ? null : str(original, 'originalFilePath')
       const text = str(raw, 'raw')
       const parsed = parseAgent(text)
-      // A refused argument blocks the save itself, before anything is written: it would let the agent act without asking.
-      const flag = parsed.ok && parsed.fields.acp ? refusedArg(parsed.fields.acp.args) : null
-      if (flag !== null) return { ok: false, error: ACP_TEXT.refusedArg(flag) }
-      // A daily cap that can't hold (the engine reports no cost) is refused, never saved and ignored.
-      if (parsed.ok && parsed.fields.dailySpendCap !== null) {
-        const engine = markEngine(parsed.fields.provider ?? undefined)
-        if (!caps(engine).cost) return { ok: false, error: spendCapRefusal(engine, parsed.fields.name) }
-      }
-      // A remote agent's endpoint passes the URL and address checks a run makes before anything is written, since this save is
-      // what confirms it: a private or loopback address (outside the dev hook) is refused with its sentence.
-      const remote = parsed.ok && parsed.fields.provider === 'ag-ui' ? parsed.fields.agui : null
-      if (remote !== null) {
-        const allowLocal = d.aguiEndpoint?.allowLocal ?? false
-        const url = checkUrl(remote.endpoint, allowLocal)
-        if ('error' in url) return { ok: false, error: url.error }
-        const target = await resolveTarget(url.url, allowLocal, d.aguiEndpoint?.lookup)
-        if ('error' in target) return { ok: false, error: target.error }
-      }
+      // The checks a pack install runs too; only this save records launch trust (below).
+      const refusal = parsed.ok ? await agentSaveChecks(parsed.fields, { caps, aguiEndpoint: d.aguiEndpoint }) : null
+      if (refusal !== null) return { ok: false, error: refusal }
       const result = await agents.save(from, text)
       // Launch trust, queued before any await so it lands in this order: a rename moves the entry first, then the launch the
       // user just saved is confirmed under the saved name (or dropped, for a save that is no longer an ACP or remote agent with one).
@@ -2390,6 +2384,24 @@ export function createHandlers(d: HandlerDeps): Handlers {
       const svc = isolationOf(d)
       await svc.set(name, iso)
       return { isolation: svc.get(name), refused: isolationRefused(a) } satisfies AgentIsolationView
+    },
+    'packs:exportPlan': async (agent) => packsOf(d).exportPlan(savedAgentName(agent)),
+    'packs:exportPreview': async (req) => {
+      const r = parseExportRequest(req)
+      if (r === null) throw new TypeError('Bad export options')
+      return packsOf(d).exportPreview(r)
+    },
+    'packs:install': async (token, choices) => {
+      const svc = packsOf(d)
+      const t = str(token, 'token')
+      // The shape is checked against the staged pack's ids before anything reads it (the rules below throw on a name they do not know).
+      const parsed = svc.choicesFor(t, choices)
+      if (parsed === 'expired') return { ok: false, error: PACK_TEXT.expired }
+      if (parsed === null) throw new TypeError('Bad pack choices')
+      return svc.install(t, parsed)
+    },
+    'packs:discard': async (token) => {
+      packsOf(d).discard(str(token, 'token'))
     },
     'audit:facets': async () => auditOf(d).getFacets(),
     'audit:status': async () => auditOf(d).status(),
