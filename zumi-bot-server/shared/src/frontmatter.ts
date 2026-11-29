@@ -247,7 +247,13 @@ export function parseAgent(raw: string): ParsedAgent {
   if (!s) return { ok: false, error: NO_FRONTMATTER }
   const doc = YAML.parseDocument(s.yaml)
   if (doc.errors.length > 0) return { ok: false, error: doc.errors[0].message }
-  const fields = fieldsOf(doc)
+  let fields: AgentFields | null
+  try {
+    fields = fieldsOf(doc)
+  } catch (err) {
+    // toJS() throws past yaml's alias cap; one such file must show as broken, not break every list of agents.
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
   if (!fields) return { ok: false, error: 'Frontmatter has no name' }
   return { ok: true, fields, body: s.body, acpEditable: !acpUnreadable(doc, fields), aguiEditable: !aguiUnreadable(doc, fields) }
 }
