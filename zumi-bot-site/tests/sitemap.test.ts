@@ -53,4 +53,9 @@ describe("the site's pages", () => {
     expect(robots).toContain(`Sitemap: ${SITE}/sitemap.xml`)
     expect(robots).not.toMatch(/^Disallow:\s*\S/m)
   })
+
+  // The owner's choice, set with Cloudflare's AI crawler policies (all Allow); the docs' robots.txt says the same.
+  it('robots.txt welcomes search, AI answers and AI training', () => {
+    expect(read('public/robots.txt')).toContain('Content-Signal: search=yes, ai-input=yes, ai-train=yes')
+  })
 })
