@@ -34,6 +34,11 @@ describe('sitemapXml', () => {
     expect(locs(xml)).toEqual([`${SITE}/a?x=1&amp;y=2`, `${SITE}/b`])
   })
 
+  it('lists the home page, sponsor, the gallery and each pack', () => {
+    const urls = [`${SITE}/`, `${SITE}/sponsor`, `${SITE}/packs`, `${SITE}/packs/a`, `${SITE}/packs/b`]
+    expect(locs(sitemapXml(urls))).toEqual([...urls].sort())
+  })
+
   it('fails when two pages share a URL', () => {
     expect(() => sitemapXml([`${SITE}/`, `${SITE}/`])).toThrow('two pages share')
   })

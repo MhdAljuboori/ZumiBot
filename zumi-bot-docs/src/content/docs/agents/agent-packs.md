@@ -59,6 +59,20 @@ Things that only make sense on your machine, such as folders, chats, email accou
 - A pack is at most 25 MB, and a pack you opened but did not install is forgotten after 30 minutes.
 - Each import is a fresh copy. Importing again later does not update what you installed.
 
+## Find and share packs
+
+The [pack gallery](https://zumibot.run/packs) lists packs that other people have shared, each with its own page that shows what it contains. To use one, download its file from its page, then choose **New**, **Import agent pack…** and pick the file. Packs in the gallery come from community members: the gallery checks that a pack's format is valid and that it holds no obvious secret or personal path, not what the pack does. The review described above still appears before anything is installed, so read it as you would for any pack.
+
+To share yours, open a pull request on [the ZumiBot repository](https://github.com/MhdAljuboori/ZumiBot):
+
+1. Export the agent as described above, and read the preview for anything private.
+2. Unzip the file into a new `zumi-bot-gallery/packs/<slug>/pack/` folder, so that `manifest.json` sits directly inside `pack/`. The slug is lowercase letters, numbers and single hyphens, at most 60 characters.
+3. Add a `gallery.json` next to `pack/` with your GitHub handle, one to three tags and the date.
+4. In your fork or clone of the repository, after `npm ci`, run the gallery check from the repo's root: `npx vitest run --project zumi-bot-site tests/gallery.test.ts`.
+5. Open the pull request. Nothing goes live until it has been reviewed and merged.
+
+The repository's `zumi-bot-gallery/README.md` has the list of tags and what the check refuses. Packs are shared under ZumiBot's license (MIT + Commons Clause). Opening a pull request means you agree to it.
+
 ## Related
 
 - [Agent Studio](/agents/agent-studio/) for the editor you export from.

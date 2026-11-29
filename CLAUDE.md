@@ -25,7 +25,7 @@ npm run desktop:check  # computer use: desktop programs found or missing
 
 - `zumi-bot-server/shared` – types and pure helpers used by both sides. Imported as `@zumibot/shared/<file>` (raw `.ts`, no build step). `types.ts` holds `ZumiBotApi`, the contract between UI and server.
 - `zumi-bot-server/backend` – Node server, auth, CLI. Built by Vite into one self-contained `dist/server.mjs` (all deps bundled), with `dist/login/` and `dist/web/` (the built frontend) copied next to it.
-- `zumi-bot-server/frontend` – React 19 UI (Tiptap composer, react-markdown with KaTeX math and Mermaid diagrams). Markdown rendering: see [App shell UI](docs/architecture/ui.md). Same UI for browser and desktop. A second Vite build (`vite.sw.config.ts`) makes the service worker `dist/sw.js`, because a worker must be one classic file at an unhashed URL.
+- `zumi-bot-server/frontend` – React 19 UI (Tiptap composer, react-markdown with KaTeX math and Mermaid diagrams). Markdown rendering: see [App shell UI](docs/architecture/ui.md). A second Vite build (`vite.sw.config.ts`) makes the service worker `dist/sw.js`, because a worker must be one classic file at an unhashed URL.
 - `zumi-bot-desktop` – Electron shell (package name `zumibot`). It never bundles the UI; it loads pages from the connected server.
 - `zumi-bot-docs` – Astro Starlight site: the end-user docs for `https://docs.zumibot.run`.
 - `docs/superpowers/` – specs, plans and handoff notes. The spec explains the why of most decisions; its phone/tablet non-goal is out of date.
@@ -55,7 +55,7 @@ Feature detail lives in `docs/architecture/`, one doc per area. Before changing 
 - [Engines](docs/architecture/engines.md): `core/engines/`, `shared/src/engine.ts`
 - [Protocol engines](docs/architecture/protocol-engines.md): ACP and AG-UI, `core/acp/`, `core/agui/`
 - [E2E suites and probes](docs/architecture/e2e.md): `zumi-bot-server/e2e/`, any `e2e:*` script, fake CLIs in `backend/tests/fixtures/`
-- [Updates and showcase](docs/architecture/updates.md): `core/update/`, `shared/src/update.ts`, `Update*.tsx`, `useUpdate.ts`, `zumi-bot-site/`, `CHANGELOG.md`, `release.yml`
+- [Updates and showcase](docs/architecture/updates.md): `core/update/`, `shared/src/update.ts`, `Update*.tsx`, `useUpdate.ts`, `zumi-bot-site/`, `zumi-bot-gallery/`, `CHANGELOG.md`, `release.yml`
 - [User docs](docs/architecture/user-docs.md): `zumi-bot-docs/`; a change users can see updates its page there
 - [Deploy and sync](docs/architecture/deploy-and-sync.md): `zumi-bot-server/deploy/`, desktop `sync*.ts`
 - [Install and setup](docs/architecture/install.md): `setupServer.ts`, `auth/setup*.ts`, `Dockerfile`, `install.sh`
