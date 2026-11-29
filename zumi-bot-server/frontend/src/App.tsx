@@ -94,6 +94,7 @@ import { BotIcon } from './components/BotIcon'
 import { ChatView } from './components/ChatView'
 import { ClaudeBanner } from './components/ClaudeBanner'
 import { CloneRoomDialog } from './components/CloneRoomDialog'
+import { AgentPackImport } from './components/AgentPackImport'
 import { ExportDialog } from './components/ExportDialog'
 import { MAKE_REPEATABLE, repeatableRequest, type RepeatablePick } from './state/makeRepeatable'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
@@ -171,6 +172,7 @@ import { isScratchRoot } from '@zumibot/shared/scratch'
 import { friendlyText } from './state/agentNames'
 import { itemKeys, placeAfter } from './state/sidebarLayout'
 import { canSummarizeView } from './state/cloneRoom'
+import { afterInstall } from './state/agentPackImport'
 import { CONTINUE_TEXT, findAgent, memberAgents, workingMembers } from './state/groupChat'
 import { barTitle, pendingElsewhere } from './state/mobileBar'
 import { settingsLabel, shownSection, visibleSections } from './state/settings'
@@ -368,6 +370,11 @@ export default function App() {
   const [cloneSource, setCloneSource] = useState<ChatMeta | null>(null)
   // The Export dialog: a chat, and the agent message whose reply it offers (null = the whole chat only).
   const [exportTarget, setExportTarget] = useState<{ chat: ChatMeta; item: string | null } | null>(null)
+  // The Import agent pack dialog: the file it stages (the key remounts it for the same file chosen twice), and the line shown once it installed.
+  const [packImport, setPackImport] = useState<{ file: File; key: number } | null>(null)
+  const [packNotice, setPackNotice] = useState<string | null>(null)
+  // The agent to open in Agent Studio once the agents list holds it (an install's push may come after its answer).
+  const [openAfterImport, setOpenAfterImport] = useState<string | null>(null)
   // On a small screen the sidebar is a drawer over the main area; this is whether it is out.
   const [navOpen, setNavOpen] = useState(false)
   const navToggle = useRef<HTMLButtonElement>(null)
@@ -580,6 +587,18 @@ export default function App() {
     if (agent.builtIn) return
     openEditor(agent.filePath)
   }, [agents, openEditor])
+
+  useEffect(() => {
+    if (openAfterImport === null) return
+    const agent = agents.find((a) => a.name === openAfterImport)
+    if (!agent) return
+    setOpenAfterImport(null)
+    if (agent.builtIn) return
+    // Through the same guard as any move away from the editor: unsaved edits are never dropped silently.
+    navigate(() => openEditor(agent.filePath))
+    // navigate is rebuilt every render and only reads refs; this runs when the agent shows up.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agents, openAfterImport, openEditor])
 
   const loadItems = useCallback(
     (chatId: string) => {
@@ -3106,6 +3125,10 @@ export default function App() {
                         : null
                   }
                   onNewAgent={fromNav(() => openEditorGuarded(null))}
+                  onImportPack={fromNav((file: File) => {
+                    setPackNotice(null)
+                    setPackImport((p) => ({ file, key: (p?.key ?? 0) + 1 }))
+                  })}
                   onNewGroup={fromNav(() => navigate(newGroup))}
                   onOpenAgent={fromNav(openEditorGuarded)}
                   onPickAgent={fromNav((name) => navigate(() => void openAgentChat(name)))}
@@ -3176,6 +3199,14 @@ export default function App() {
                   <div className="error-strip" role="alert">
                     <span>{error}</span>
                     <button type="button" className="icon-btn" aria-label="Dismiss error" onClick={() => setError(null)}>
+                      ✕
+                    </button>
+                  </div>
+                )}
+                {packNotice && (
+                  <div className="connection-bar pack-notice" role="status" data-testid="pack-notice">
+                    <span>{packNotice}</span>
+                    <button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setPackNotice(null)}>
                       ✕
                     </button>
                   </div>
@@ -3574,6 +3605,20 @@ export default function App() {
                   canSummarize={canSummarizeView(chatViews[cloneSource.id])}
                   onClose={() => setCloneSource(null)}
                   onCreated={(meta) => roomCloned(cloneSource.id, meta)}
+                />
+              )}
+              {packImport && (
+                <AgentPackImport
+                  key={packImport.key}
+                  file={packImport.file}
+                  onClose={() => setPackImport(null)}
+                  onInstalled={(r) => {
+                    const after = afterInstall(r)
+                    setPackImport(null)
+                    setPackNotice(after.notice)
+                    refreshAgents()
+                    setOpenAfterImport(after.open)
+                  }}
                 />
               )}
               {exportTarget && (

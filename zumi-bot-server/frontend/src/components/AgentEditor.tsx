@@ -36,6 +36,7 @@ import { AgentLoadout } from './AgentLoadout'
 import { AgentMemory } from './AgentMemory'
 import { RememberedApprovals } from './RememberedApprovals'
 import { ConfirmDialog } from './ConfirmDialog'
+import { AgentPackExport } from './AgentPackExport'
 import { EditorIcon } from './EditorIcon'
 
 export type SavedAgent = Extract<SaveAgentResult, { ok: true }>
@@ -78,6 +79,7 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onError, foc
   const [diskCopy, setDiskCopy] = useState<string | null>(null) // newer content on disk than the user's base
   const [goneOnDisk, setGoneOnDisk] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [exportingPack, setExportingPack] = useState(false)
   // The header's More menu, anchored under its button from the window's right edge.
   const [moreMenu, setMoreMenu] = useState<{ right: number; top: number } | null>(null)
   const closeMoreMenu = useCallback(() => setMoreMenu(null), [])
@@ -410,12 +412,27 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onError, foc
             style={{ right: moreMenu.right, top: moreMenu.top }}
             onMouseDown={(e) => e.stopPropagation()}
           >
+            {/* Zumi Bot is never in a pack, and an agent with no file yet has nothing to pack. */}
+            {savedName !== null && savedName !== ZUMI_BOT_NAME && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="editor-export-pack"
+                autoFocus
+                onClick={() => {
+                  setMoreMenu(null)
+                  setExportingPack(true)
+                }}
+              >
+                Export pack…
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
               className="danger"
               data-testid="editor-delete"
-              autoFocus
+              autoFocus={savedName === null || savedName === ZUMI_BOT_NAME}
               onClick={() => {
                 setMoreMenu(null)
                 setConfirmDelete(true)
@@ -580,6 +597,10 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onError, foc
               .finally(() => setClearing(false))
           }}
         />
+      )}
+
+      {exportingPack && savedName !== null && savedName !== ZUMI_BOT_NAME && (
+        <AgentPackExport agent={savedName} unsaved={dirty} onClose={() => setExportingPack(false)} />
       )}
 
       {confirmDelete && state.filePath !== null && (

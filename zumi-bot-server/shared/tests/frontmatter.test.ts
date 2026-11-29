@@ -99,6 +99,13 @@ test('parse rejects missing frontmatter, bad yaml, missing name', () => {
   expect(parseAgent('---\nname: [oops\n---\n').ok).toBe(false)
   expect(parseAgent('---\ndescription: x\n---\n')).toEqual({ ok: false, error: 'Frontmatter has no name' })
 })
+// yaml's toJS() throws on too many alias references (a resource exhaustion guard); one such file must not throw.
+test('parse rejects frontmatter with excessive aliases instead of throwing', () => {
+  const refs = Array.from({ length: 200 }, () => '*a').join(', ')
+  const parsed = parseAgent(`---\nname: bomb\nbase: &a [x, x, x]\nmany: [${refs}]\n---\nBody\n`)
+  expect(parsed.ok).toBe(false)
+  if (!parsed.ok) expect(parsed.error).toMatch(/alias/i)
+})
 test('validateFields', () => {
   const ok = {
     name: 'my-agent2',
