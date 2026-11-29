@@ -256,12 +256,15 @@ function readAgent(ctx: Ctx, name: string): Promise<AgentRead> {
       }
       const scrubbed = scrubAgentForExport(original)
       if ('error' in scrubbed) return { original, error: scrubbed.error }
-      // The importer parses this file whole, and a YAML alias bomb in a key the scrub does not walk throws there: refuse it here.
+      // The importer parses this file whole and refuses one that does not parse (a YAML alias bomb in a key the scrub does not
+      // walk: parseAgent reports it as not ok, an older one threw), so refuse it here rather than hand out a pack it would refuse.
+      let ok: boolean
       try {
-        parseAgent(scrubbed.text)
+        ok = parseAgent(scrubbed.text).ok
       } catch {
-        return { original, error: PACK_TEXT.agentShape(clean(name)) }
+        ok = false
       }
+      if (!ok) return { original, error: PACK_TEXT.agentShape(clean(name)) }
       return { original, text: scrubbed.text }
     })()
     ctx.agentCache.set(name, hit)
@@ -285,7 +288,7 @@ function keysOf(ctx: Ctx, name: string, text: string): { env: string; source: 'r
     if (typeof env === 'string' && KEY_ENV.test(env) && !out.has(env)) out.set(env, source)
   }
   for (const env of vaultRefsOf(text)) add(env, 'ref')
-  // `readAgent` already refused a file whose parse throws; the plan reads the original, so this stays guarded too.
+  // `readAgent` already refused a file that does not parse; the plan reads the original, so this stays guarded too.
   let parsed: ReturnType<typeof parseAgent> | null = null
   try {
     parsed = parseAgent(text)
