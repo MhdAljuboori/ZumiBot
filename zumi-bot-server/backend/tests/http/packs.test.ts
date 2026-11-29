@@ -8,6 +8,7 @@ import { UnknownAgentError } from '../../src/core/packs/exportPack'
 import { PackService } from '../../src/core/packs/packService'
 import { PackError, readZip, writeZip } from '../../src/core/packs/zipFormat'
 import type { PackExportSource, PackStageSource } from '../../src/http/packs'
+import { expectTooLarge } from '../support/chatTooLarge'
 import { allowGate, startRig, type Rig } from './helpers'
 
 const valid: ExportRequest = {
@@ -150,9 +151,12 @@ describe('POST /api/packs/stage', () => {
   it('refuses a body over 25 MB with 413, a declared one without reading it', async () => {
     const calls: number[] = []
     rig = await startRig({ packs: stager(async (b) => (calls.push(b.length), review)) })
-    const res = await fetch(url(rig), { method: 'POST', body: bytes(Buffer.alloc(PACK_LIMITS.uploadBytes + 1)) })
-    expect(res.status).toBe(413)
-    expect(await res.json()).toEqual({ error: PACK_TEXT.tooBig })
+    const big = fetch(url(rig), { method: 'POST', body: bytes(Buffer.alloc(PACK_LIMITS.uploadBytes + 1)) })
+    if (process.platform === 'linux') {
+      const res = await big
+      expect(res.status).toBe(413)
+      expect(await res.json()).toEqual({ error: PACK_TEXT.tooBig })
+    } else await expectTooLarge(big) // Windows and macOS may reset the socket instead of handing over the answer
     expect(calls).toEqual([])
     // Exactly at the cap is read.
     expect((await fetch(url(rig), { method: 'POST', body: bytes(Buffer.alloc(PACK_LIMITS.uploadBytes)) })).status).toBe(200)

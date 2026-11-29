@@ -285,8 +285,11 @@ describe('install', () => {
 
     const skill = join(skillsRoot, 'pr-review')
     expect(await names(skill)).toEqual(['SKILL.md', 'notes.txt', 'scripts'])
-    expect((await fs.stat(join(skill, 'scripts', 'check.sh'))).mode & 0o777).toBe(0o755)
-    expect((await fs.stat(join(skill, 'notes.txt'))).mode & 0o777).toBe(0o644)
+    // Windows has no Unix mode bits.
+    if (process.platform !== 'win32') {
+      expect((await fs.stat(join(skill, 'scripts', 'check.sh'))).mode & 0o777).toBe(0o755)
+      expect((await fs.stat(join(skill, 'notes.txt'))).mode & 0o777).toBe(0o644)
+    }
 
     expect(await names(agentsDir)).toEqual(['helper.md', 'reviewer.md'])
     // The key was granted to the agent that needs it, and its reference follows the picked key's own env name.
