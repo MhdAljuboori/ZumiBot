@@ -120,7 +120,11 @@ export function formatSize(bytes: number): string {
   return u === 0 ? `${bytes} B` : `${n.toFixed(1)} ${UNITS[u]}`
 }
 
+/** Whether /packs shows how to submit a pack. Off until the gallery opens to pull requests; the steps stay in the code. */
+export const SUBMISSIONS_OPEN = false
+
 export const GALLERY_TEXT = {
+  comingSoon: 'Coming soon',
   warning:
     'Community pack. ZumiBot checked its format, not its intent. Read what it does below; the app shows the same review again before installing.',
   license: "Packs are shared under ZumiBot's license (MIT + Commons Clause). Opening a pull request means you agree to it.",

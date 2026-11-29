@@ -2972,6 +2972,110 @@ button.chip.sel:hover {
 .packs-empty {
   padding: 32px 0;
 }
+/* Coming soon (/packs while the gallery holds no pack): a drawn fan of made-up pack cards beside the pitch. */
+.soon-hero .split {
+  align-items: center;
+}
+.soon-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+.soon-art {
+  position: relative;
+  flex: 1 1 420px;
+  min-height: 380px;
+}
+/* A soft accent glow behind the fan, so the cards sit on light rather than on the page edge. */
+.soon-art::before {
+  content: '';
+  position: absolute;
+  inset: 4% 6%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 28%, transparent), transparent);
+  filter: blur(12px);
+}
+.soon-card {
+  position: absolute;
+  width: min(320px, 78%);
+  box-shadow: 0 18px 40px rgb(0 0 0 / 0.22);
+  animation: soon-float 6s ease-in-out infinite;
+}
+.soon-card-1 {
+  left: 0;
+  top: 30px;
+  transform: rotate(-6deg);
+  --soon-r: -6deg;
+}
+.soon-card-2 {
+  right: 0;
+  top: 0;
+  transform: rotate(4deg);
+  --soon-r: 4deg;
+  animation-delay: -2s;
+}
+.soon-card-3 {
+  left: 16%;
+  top: 170px;
+  z-index: 1;
+  transform: rotate(-1deg);
+  --soon-r: -1deg;
+  animation-delay: -4s;
+}
+@keyframes soon-float {
+  0%,
+  100% {
+    transform: translateY(0) rotate(var(--soon-r));
+  }
+  50% {
+    transform: translateY(-8px) rotate(var(--soon-r));
+  }
+}
+/* Placeholder text lines: the cards are a picture of the gallery, not packs to read. */
+.soon-bar {
+  display: block;
+  height: 8px;
+  width: 100%;
+  border-radius: 4px;
+  background: var(--bg-selected);
+}
+.soon-bar.w60 {
+  width: 60%;
+}
+.soon-bar.w80 {
+  width: 80%;
+}
+.soon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 16px;
+}
+.soon-feature {
+  gap: 10px;
+}
+.soon-feature .tile {
+  align-self: flex-start;
+}
+@media (max-width: 720px) {
+  .soon-art {
+    min-height: 340px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .soon-card {
+    animation: none;
+  }
+}
+.packs-soon {
+  align-self: flex-start;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
 .packs-share {
   padding: 80px 0 96px;
 }

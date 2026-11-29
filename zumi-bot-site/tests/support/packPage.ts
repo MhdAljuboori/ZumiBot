@@ -69,7 +69,11 @@ const review: PackReview = {
       commands: [{ name: 'ship', description: 'Ship it', prompt: 'Run the release steps' }],
       plugins: [{ id: 'p1', on: true }],
       computerUse: true,
-      otherKeys: [{ key: 'permissionMode', value: '"bypassPermissions"', removed: true }],
+      otherKeys: [
+        { key: 'permissionMode', value: '"bypassPermissions"', removed: true },
+        { key: 'color', value: '"orange"', removed: false },
+        { key: 'icon', value: '"rocket"', removed: false }
+      ],
       dropped: ['hooks'],
       acp: { command: 'agent-bin', args: ['--serve'] },
       agui: { endpoint: 'https://agui.example/run' },

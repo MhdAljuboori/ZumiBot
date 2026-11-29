@@ -7,6 +7,10 @@ import { bobTiming } from '../src/Bot.tsx'
 import { GALLERY_TAGS, GALLERY_TEXT, formatSize } from '../src/gallery.ts'
 import { loadGallery } from '../src/galleryPack.ts'
 import { PAGES, fillPackPage, renderPackPage, renderPage } from '../src/prerender.tsx'
+import { PacksView } from '../src/PacksPage.tsx'
+import { pageTree } from '../src/pageTree.tsx'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
 import { packPageHtml } from '../src/packPageHtml.ts'
 import { fillRoot } from '../src/prerenderHtml.ts'
 import { SCENES } from '../src/showcase.ts'
@@ -51,20 +55,30 @@ describe('prerendered pages', () => {
     expect(renderPage('sponsor.html').match(/aria-current="page"/g)).toHaveLength(1)
   })
 
-  it('packs holds its headline, every pack card with its link, the tag filter and the share steps', () => {
+  it('packs says coming soon while the gallery is empty, with no search and no share steps', () => {
     const html = renderPage('packs.html')
     const text = textOf(html)
+    expect(cards).toHaveLength(0)
     expect(text).toContain('Agent packs')
-    expect(text).toContain('New → Import agent pack… in ZumiBot')
-    expect(text).toContain('Share yours')
-    for (const card of cards) {
-      expect(html).toContain(`href="/packs/${card.slug}"`)
-      expect(text).toContain(card.name)
-    }
-    for (const tag of GALLERY_TAGS) expect(html).toContain(`aria-pressed="false">${tag}</button>`)
-    expect(html).toContain('aria-current="page"')
+    expect(text).toContain(GALLERY_TEXT.comingSoon)
+    expect(text).toContain('Packs already work in ZumiBot.')
+    expect(html).toContain('href="https://docs.zumibot.run/agents/agent-packs/"')
+    expect(html).not.toContain('Search packs')
+    expect(text).not.toContain('Share yours')
     expect(html.match(/aria-current="page"/g)).toHaveLength(2)
-    expect(text).not.toContain('No packs yet')
+  })
+
+  it('packs with cards holds every card with its link and the tag filter; share steps only when submissions open', () => {
+    const view = (submissions: boolean) => renderToString(pageTree(() => createElement(PacksView, { cards: [fixturePage.card], submissions })))
+    const html = view(false)
+    const text = textOf(html)
+    expect(text).toContain('New → Import agent pack… in ZumiBot')
+    expect(html).toContain(`href="/packs/${fixturePage.card.slug}"`)
+    expect(text).toContain(fixturePage.card.name)
+    for (const tag of GALLERY_TAGS) expect(html).toContain(`aria-pressed="false">${tag}</button>`)
+    expect(text).not.toContain(GALLERY_TEXT.comingSoon)
+    expect(text).not.toContain('Share yours')
+    expect(textOf(view(true))).toContain('Share yours')
   })
 
   it('render the same markup every time, so hydration never sees a random value', () => {
@@ -79,6 +93,12 @@ describe('prerendered pages', () => {
 describe('pack page', () => {
   const html = renderPackPage(fixturePage)
   const text = textOf(html)
+
+  it('leaves the agent look (color, icon) out of Other settings, but still shows a removed key', () => {
+    expect(html).toContain('<code>permissionMode</code>')
+    expect(html).not.toContain('<code>color</code>')
+    expect(html).not.toContain('<code>icon</code>')
+  })
 
   it('holds the name, the exact warning, the steps, the license and the download link', () => {
     expect(text).toContain('Fixture pack')
@@ -149,9 +169,8 @@ describe('pack page', () => {
     expect(renderPackPage(fixturePage)).toBe(html)
   })
 
-  it('renders every starter pack, with no script', () => {
+  it('renders every pack in the gallery folder, with no script', () => {
     const packs = loadGallery(join(site, '..', 'zumi-bot-gallery'))
-    expect(packs.length).toBeGreaterThanOrEqual(1)
     for (const p of packs) {
       const out = renderPackPage(p)
       expect(textOf(out)).toContain(p.card.name)

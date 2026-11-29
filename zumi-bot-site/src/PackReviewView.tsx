@@ -24,6 +24,10 @@ const TEXT = {
 }
 
 const DROPPED = { mcpServers: 'MCP servers', hooks: 'Hooks' } as const
+
+// The card already shows the agent's look; listed here they would sit among the settings that matter. A removed one still shows.
+const LOOK_KEYS = new Set(['color', 'icon'])
+const otherSettings = (keys: ReviewAgent['otherKeys']) => keys.filter((k) => k.removed || !LOOK_KEYS.has(k.key))
 const USE_CHARS = 160
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
@@ -195,10 +199,10 @@ function AgentItem({ a, isMain }: { a: ReviewAgent; isMain: boolean }) {
             <span className="rv-warn">On: this agent can see and control the desktop.</span>
           </Fact>
         )}
-        {a.otherKeys.length > 0 && (
+        {otherSettings(a.otherKeys).length > 0 && (
           <Fact label="Other settings">
             <ul className="rv-list">
-              {a.otherKeys.map((k) => (
+              {otherSettings(a.otherKeys).map((k) => (
                 <li key={k.key}>
                   <code>{k.key}</code> {k.removed && <Flag>{TEXT.removed}</Flag>}
                   {k.value !== '' && <Pre text={k.value} />}

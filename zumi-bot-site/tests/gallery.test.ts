@@ -8,7 +8,7 @@ const gallery = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'zumi-
 // The CI gate a contributor runs: every pack in the folder passes the importer's own parser and the leak scan.
 // It names no pack and counts none, so taking one down (deleting its folder) never turns it red for other pull requests.
 describe('zumi-bot-gallery', () => {
-  it('holds only packs the app would take, and at least one', () => {
-    expect(loadGallery(gallery).length).toBeGreaterThanOrEqual(1)
+  it('holds only packs the app would take (none is fine: the gallery says coming soon)', () => {
+    expect(Array.isArray(loadGallery(gallery))).toBe(true)
   })
 })
