@@ -5,6 +5,7 @@ import { parseCommands, type AgentCommand } from './commands'
 import { parseHooks, parseMcpDef, type AgentExtensions, type AgentOwnServer, type HooksConfig, type McpServerDef } from './extensions'
 import { parseSpendCap } from './spendCaps'
 import { parseProvider, type Provider } from './engine'
+import { parseRecall, type RecallScope } from './recall'
 import { ACP_TEXT, acpLaunchError, parseAcpLaunch, refusedArg, type AcpLaunch } from './acp'
 import { AGUI_TEXT, aguiLaunchError, parseAguiLaunch, type AguiLaunch } from './agui'
 
@@ -59,6 +60,8 @@ export interface AgentFields {
   memoryLimit: number | null
   /** ZumiBot-only opt-in; null means absent, true only for YAML `true`. */
   computerUse: boolean | null
+  /** ZumiBot-only; null means absent (= on), false switches Agent Coach off. */
+  coach: boolean | null
   /** ZumiBot-only engine pick; null means absent or anything but the exact string `codex` (= Claude). */
   provider: Provider | null
   /**
@@ -68,6 +71,8 @@ export interface AgentFields {
   autoCompactWindow: number | null
   /** ZumiBot-only daily spend cap in USD (spendCaps.ts); null means absent or not a valid amount. */
   dailySpendCap: number | null
+  /** ZumiBot-only Hive recall scope (recall.ts); null means absent or anything but `agent` / `folder` (= off). */
+  recall: RecallScope | null
   /** ZumiBot-only: servers this agent does not get, by the name the CLI lists; null means absent. */
   serversOff: string[] | null
   /** ZumiBot-only: skills this agent does not get; null means absent. */
@@ -201,8 +206,11 @@ function fieldsOf(doc: YAML.Document.Parsed): AgentFields | null {
     memoryLimit: parseLimit(data.memoryLimit),
     // Strict: a quoted "true" must not turn on control of the user's PC.
     computerUse: data.computerUse === undefined || data.computerUse === null ? null : data.computerUse === true,
+    // Like computerUse: only YAML `true` is true; absent stays null (= on).
+    coach: data.coach === undefined || data.coach === null ? null : data.coach === true,
     autoCompactWindow: parseWindow(data.autoCompactWindow),
     dailySpendCap: parseSpendCap(data.dailySpendCap),
+    recall: parseRecall(data.recall),
     // Strict, like computerUse: "Codex" or "codex " must not switch the engine.
     provider: parseProvider(data.provider),
     serversOff: parseNames(data.serversOff),
@@ -313,9 +321,11 @@ export function serializeAgent(original: string, fields: AgentFields, body: stri
     before.memory === fields.memory &&
     before.memoryLimit === fields.memoryLimit &&
     before.computerUse === fields.computerUse &&
+    before.coach === fields.coach &&
     before.provider === fields.provider &&
     before.autoCompactWindow === fields.autoCompactWindow &&
     before.dailySpendCap === fields.dailySpendCap &&
+    before.recall === fields.recall &&
     same(before.serversOff, fields.serversOff) &&
     same(before.skillsOff, fields.skillsOff) &&
     same(before.plugins, fields.plugins) &&
@@ -351,6 +361,11 @@ export function serializeAgent(original: string, fields: AgentFields, body: stri
     if (fields.computerUse === null) doc.delete('computerUse')
     else doc.set('computerUse', fields.computerUse)
   }
+  if (before.coach !== fields.coach) {
+    // On is the absence of the key, so only `coach: false` is written by the app.
+    if (fields.coach === null) doc.delete('coach')
+    else doc.set('coach', fields.coach)
+  }
   if (before.provider !== fields.provider) {
     // Claude is the absence of the key, so `provider: claude` is never written.
     if (fields.provider === null) doc.delete('provider')
@@ -363,6 +378,11 @@ export function serializeAgent(original: string, fields: AgentFields, body: stri
   if (before.dailySpendCap !== fields.dailySpendCap) {
     if (fields.dailySpendCap === null) doc.delete('dailySpendCap')
     else doc.set('dailySpendCap', fields.dailySpendCap)
+  }
+  if (before.recall !== fields.recall) {
+    // Off is the absence of the key, so the file never says `recall: off`.
+    if (fields.recall === null) doc.delete('recall')
+    else doc.set('recall', fields.recall)
   }
   if (!sameTools(before.tools, fields.tools)) {
     if (fields.tools === null) doc.delete('tools')

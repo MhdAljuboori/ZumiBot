@@ -37,6 +37,7 @@
     "bump:set": "node zumi-bot-server/deploy/bump.mjs",
     "bump:lock": "npm install --package-lock-only --ignore-scripts --no-audit --no-fund",
     "e2e:desktop": "npm run e2e -w zumibot",
+    "e2e:fleet": "npm run e2e:fleet -w zumibot",
     "e2e:sync": "npm run build && node zumi-bot-desktop/e2e/sync.e2e.mjs",
     "e2e:auth": "npm run build && node zumi-bot-server/e2e/auth.e2e.mjs",
     "e2e:setup": "npm run build && node zumi-bot-server/e2e/setup.e2e.mjs",

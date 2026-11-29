@@ -28,6 +28,7 @@ import { confirmedFor, confirmedLaunchName, confirmPending, launchCompare, studi
 import { LaunchCompareNote } from './AcpCard'
 import { AgentForm } from './AgentForm'
 import { BotIcon } from './BotIcon'
+import { AgentCoachCard } from './AgentCoachCard'
 import { AgentDesktop } from './AgentDesktop'
 import { AgentIsolation } from './AgentIsolation'
 import { joinGuards } from '../state/formGuards'
@@ -529,6 +530,14 @@ export function AgentEditor({ filePath, handle, onSaved, onDeleted, onError, foc
             fields={state.parsed.ok ? state.parsed.fields : null}
             onFields={(patch) => edit((s) => editFields(s, patch))}
             focus={focusMemory === true}
+          />
+        )}
+
+        {/* Zumi Bot and remote agents are never coached. */}
+        {state.filePath !== null && savedName !== null && savedName !== ZUMI_BOT_NAME && cards.coach && (
+          <AgentCoachCard
+            fields={state.parsed.ok ? state.parsed.fields : null}
+            onFields={(patch) => edit((s) => editFields(s, patch))}
           />
         )}
 
