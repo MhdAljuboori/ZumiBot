@@ -59,6 +59,10 @@ Things that only make sense on your machine, such as folders, chats, email accou
 - A pack is at most 25 MB, and a pack you opened but did not install is forgotten after 30 minutes.
 - Each import is a fresh copy. Importing again later does not update what you installed.
 
+## Pack gallery
+
+A gallery of ready-made packs is coming soon on [zumibot.run/packs](https://zumibot.run/packs). Each pack will have its own page showing what it contains; you will download it and import it as described above, with the same review before anything is installed.
+
 ## Related
 
 - [Agent Studio](/agents/agent-studio/) for the editor you export from.
