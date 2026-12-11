@@ -53,7 +53,7 @@ export function modelPicker(
   src: ModelSource,
   agent: AgentSummary | undefined,
   text: string,
-  engineModels?: readonly string[] | { codex?: readonly string[]; agy?: readonly string[]; grok?: readonly string[] },
+  engineModels?: readonly string[] | { codex?: readonly string[]; agy?: readonly string[]; ollama?: readonly string[]; grok?: readonly string[] },
   caps: (e: Engine) => EngineCaps = engineCaps,
   runOn?: Engine
 ): ModelPicker | null {
@@ -64,15 +64,18 @@ export function modelPicker(
   const isList = Array.isArray(engineModels)
   const byEngine = isList
     ? undefined
-    : (engineModels as { codex?: readonly string[]; agy?: readonly string[]; grok?: readonly string[] } | undefined)
+    : (engineModels as { codex?: readonly string[]; agy?: readonly string[]; ollama?: readonly string[]; grok?: readonly string[] } | undefined)
   const codexModels: readonly string[] = isList ? engineModels : (byEngine?.codex ?? [])
   const agyModels: readonly string[] = byEngine?.agy ?? []
+  const ollamaModels: readonly string[] = byEngine?.ollama ?? []
   const grokModels: readonly string[] = byEngine?.grok ?? []
   switch (engine) {
     case 'codex':
       return listPicker('codex', src, agent, codexModels)
     case 'agy':
       return listPicker('agy', src, agent, agyModels)
+    case 'ollama':
+      return listPicker('ollama', src, agent, ollamaModels)
     case 'grok':
       return listPicker('grok', src, agent, grokModels)
     case 'claude':
@@ -127,8 +130,8 @@ const MODEL_LINE: Record<CommandModel, string> = {
 
 const nameOf = (m: string): string => (isCommandModel(m) ? label(m) : m)
 
-/** A Codex, Antigravity or Grok agent's picker: its file's model, its CLI's own list, and no command previews. */
-function listPicker(engine: 'codex' | 'agy' | 'grok', src: ModelSource, agent: AgentSummary, models: readonly string[]): ModelPicker {
+/** A Codex, Antigravity, Ollama or Grok agent's picker: its file's model, its CLI's/server's own list, and no command previews. */
+function listPicker(engine: 'codex' | 'agy' | 'ollama' | 'grok', src: ModelSource, agent: AgentSummary, models: readonly string[]): ModelPicker {
   const file = agent.model?.trim()
   // A Claude agent's file on this engine (Continue on… moved its chat here): its Claude model is not what the turn runs, so the
   // label must not name it. A native agent's own file model stays, a Claude model its engine hosts too.

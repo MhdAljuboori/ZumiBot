@@ -9,6 +9,7 @@ import type { UpdateStatus } from './update'
 import type { GuestPush } from './invite'
 import type { AgentRename, WirePush } from './types'
 import type { VoiceStatus } from './voice'
+import type { LiveVoiceState } from './liveVoice'
 import type { WorkflowsSnapshot } from './workflows'
 
 export type RpcRequest = { id: number; method: string; args: unknown[] }
@@ -44,6 +45,7 @@ export type RpcEvent =
   | { event: 'invites:changed'; payload: null } // an invite was created, revoked or spent: the owner's list refetches (spend: at most once a second)
   | { event: 'usage:changed'; payload: { chatId: string | null } }
   | { event: 'voice:changed'; payload: VoiceStatus }
+  | { event: 'liveVoice:state'; payload: LiveVoiceState }
   | { event: 'vault:changed'; payload: null }
   | { event: 'update:changed'; payload: UpdateStatus } // the check, a download or the last result changed; never the token
   | { event: 'audit:changed'; payload: Record<string, never> } // new records: an open Audit page offers to load them

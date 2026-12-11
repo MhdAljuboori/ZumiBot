@@ -29,6 +29,7 @@ export function repeatableKinds(chat: ChatMeta, agents: readonly AgentSummary[])
     // Codex, Antigravity, Grok and ACP agents do not load Claude Code skills.
     case 'codex':
     case 'agy':
+    case 'ollama':
     case 'grok':
     case 'acp':
       return ['command', 'routine', 'workflow']

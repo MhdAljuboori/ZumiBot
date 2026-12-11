@@ -6,6 +6,7 @@ import { createCodexInfo, listCodexModels } from '../core/codex/codexInfo'
 import { defaultCodexLocateDeps, locateCodex } from '../core/codex/codexLocator'
 import { createAgyInfo, listAgyModels } from '../core/agy/agyInfo'
 import { defaultAgyLocateDeps, locateAgy } from '../core/agy/agyLocator'
+import { createOllamaInfo, DEFAULT_OLLAMA_URL, normalizeOllamaUrl } from '../core/ollama/ollamaInfo'
 import { createGrokInfo, listGrokModels } from '../core/grok/grokInfo'
 import { defaultGrokLocateDeps, locateGrok } from '../core/grok/grokLocator'
 import type { SettingsStore } from '../core/store/settingsStore'
@@ -18,7 +19,7 @@ export function wireRunEnv(needs: { settings: SettingsStore }) {
 }
 
 /** The CLI flag probes and the Codex binary's lookup, each resolved on first use against the run env. */
-export function wireEngineProbes(needs: { runEnv: ReturnType<typeof createRunEnv> }) {
+export function wireEngineProbes(needs: { runEnv: ReturnType<typeof createRunEnv>; ollamaUrl?: () => string }) {
   const { runEnv } = needs
   // Asked lazily by a chat's first attempt, after locate has readied the run env, so it sees the same PATH as the runs.
   const thinkingProbe = createThinkingProbe({ env: () => runEnv.env() })
@@ -65,6 +66,12 @@ export function wireEngineProbes(needs: { runEnv: ReturnType<typeof createRunEnv
   }
   const agyLocate = async (): Promise<string | null> => locateAgyOnce()
   const agyInfo = createAgyInfo({ locate: agyLocate, list: (bin) => listAgyModels(bin, { env: runEnv.env() }) })
+  const ollamaUrl = () => normalizeOllamaUrl(needs.ollamaUrl?.() ?? process.env['OLLAMA_HOST'] ?? DEFAULT_OLLAMA_URL)
+  const ollamaInfo = createOllamaInfo({ url: ollamaUrl })
+  const ollamaLocate = async (): Promise<string | null> => {
+    const info = await ollamaInfo()
+    return info.found ? ollamaUrl() : null
+  }
   // The same for grok.
   let grokBin: Promise<string | null> | null = null
   const locateGrokOnce = (): Promise<string | null> => {
@@ -84,7 +91,7 @@ export function wireEngineProbes(needs: { runEnv: ReturnType<typeof createRunEnv
   }
   const grokLocate = async (): Promise<string | null> => locateGrokOnce()
   const grokInfo = createGrokInfo({ locate: grokLocate, list: (bin) => listGrokModels(bin, { env: runEnv.env() }) })
-  return { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo, grokLocate, grokInfo }
+  return { thinkingProbe, dropsTurnProbe, codexLocate, codexInfo, agyLocate, agyInfo, ollamaLocate, ollamaInfo, ollamaUrl, grokLocate, grokInfo }
 }
 
 export type ClaudeLocator = ReturnType<typeof wireRunEnv>['claude']

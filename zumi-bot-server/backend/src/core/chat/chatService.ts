@@ -25,6 +25,8 @@ import { withoutComment, type CardAsk } from '@zumibot/shared/todos'
 import type { ApprovalRisk } from '@zumibot/shared/jev'
 import type { TurnEnd } from '@zumibot/shared/notify'
 import type { TurnCosts } from '../usage/turnCosts'
+import { isVoiceAssistant } from '@zumibot/shared/liveVoice'
+import { MEM0_TOOL_PREFIX, type Mem0Turn } from '../memory/mem0Turn'
 import { checkFeedback, PLAN_TOOL } from '@zumibot/shared/plans'
 import { checkAnswers, QUESTION_TOOL } from '@zumibot/shared/questions'
 import type { ChatFiles } from '../attachments/attachmentStore'
@@ -54,7 +56,7 @@ import { homedir } from 'node:os'
 import { MEMORY_INDEX, type MemoryTouch } from '@zumibot/shared/memory'
 import type { BrowserHandoff, BrowserOwner } from '../browser/types'
 import type { BrowserTurn } from '../browser/browserIpc'
-import { NO_MCP, type McpServerSpec } from '../ipc/mcpSpec'
+import { acpMcpServer, NO_MCP, type McpServerSpec } from '../ipc/mcpSpec'
 import {
   AGY_REFUSALS,
   GROK_REFUSALS,
@@ -64,6 +66,7 @@ import {
   engineCaps,
   ENGINE_LABEL,
   isolationRefusal,
+  OLLAMA_REFUSALS,
   sessionMark,
   todoRefusal,
   unguardedNoticeText,
@@ -79,6 +82,8 @@ import { turnStart, type EngineAdapter, type EngineTurn, type TurnAction } from 
 import { claudeEngine, type ClaudeTurnConfig } from '../engines/claudeEngine'
 import { codexEngine, type CodexEngine } from '../engines/codexEngine'
 import { agyEngine, agyFileModel, agyModel, agyTurnMode, type AgyEngine } from '../engines/agyEngine'
+import { ollamaEngine, ollamaModel, type OllamaEngine } from '../engines/ollamaEngine'
+import type { OllamaRunOptions } from '../ollama/ollamaRunner'
 import { grokEngine, grokFileModel, grokModel, type GrokEngine } from '../engines/grokEngine'
 import { acpEngine, type AcpEngine } from '../engines/acpEngine'
 import type { AcpRunOptions } from '../acp/acpRunner'
@@ -449,6 +454,10 @@ export interface ChatServiceDeps {
     /** What the turn did to the pinned apps, dropped once read; absent where nothing records it. */
     takeTouch?(turn: string): MiniAppTouch | null
   }
+  // Opt-in per-agent + shared semantic memory RAG (Mem0 / CortexDB) injected before regular chat turns (off by default).
+  semanticRecall?: { recallNote(chatId: string, agentName: string, userText: string): Promise<string | null> }
+  // Opt-in per-agent Mem0 MCP bridge attached to Claude/Codex runs when enabled in Settings (off by default).
+  mem0Turns?: { create(agentName: string): Mem0Turn | null }
   // The agent's engine, read per turn, so a provider change applies from each chat's next message. Absent: every agent is Claude's.
   engineOf?(agent: string): Promise<Engine>
   // What each engine can do (default engineCaps). Rewinds, Compact, side questions, the Files panel and question cards read it, so
@@ -470,6 +479,15 @@ export interface ChatServiceDeps {
   agy?: {
     locate(): Promise<string | null>
     run(o: AcpRunOptions): RunHandle
+    definitionOf(agent: string): Promise<{ body: string; model: string | null } | null>
+  }
+  // Native local Ollama server runs (`/api/chat` with streaming + file/shell tool calling).
+  ollama?: {
+    url(): string
+    dataDir: string
+    locate(): Promise<string | null>
+    defaultModel(): Promise<string | null>
+    run(o: OllamaRunOptions): RunHandle
     definitionOf(agent: string): Promise<{ body: string; model: string | null } | null>
   }
   // Native Grok Build CLI (`grok agent stdio`) runs. definitionOf is the agent file's body and model, read per attempt.
@@ -586,6 +604,8 @@ function notFoundText(engine: Engine, command: string): string {
       return CODEX_REFUSALS.notFound
     case 'agy':
       return AGY_REFUSALS.notFound
+    case 'ollama':
+      return OLLAMA_REFUSALS.notFound
     case 'grok':
       return GROK_REFUSALS.notFound
     case 'acp':
@@ -602,6 +622,7 @@ export const FORK_IGNORED_TEXT: Record<Engine, (version: string | undefined) => 
   claude: FORK_IGNORED,
   codex: CODEX_REFUSALS.forkIgnored,
   agy: () => ACP_TEXT.forkIgnored,
+  ollama: () => ACP_TEXT.forkIgnored,
   grok: () => ACP_TEXT.forkIgnored,
   acp: () => ACP_TEXT.forkIgnored,
   'ag-ui': () => AGUI_TEXT.forkIgnored
@@ -612,7 +633,7 @@ export const FORK_IGNORED_TEXT: Record<Engine, (version: string | undefined) => 
  * server's own: the new thread starts with state `{}` and nothing open (Rulings 3), so a server that kept state or history per
  * thread starts over, which the chat cannot show either way. A Record, so a new engine decides.
  */
-const RESEED_IS_NEWS: Record<Engine, boolean> = { claude: true, codex: true, agy: true, grok: true, acp: true, 'ag-ui': false }
+const RESEED_IS_NEWS: Record<Engine, boolean> = { claude: true, codex: true, agy: true, ollama: true, grok: true, acp: true, 'ag-ui': false }
 /** A side base is Claude's or Codex's by its shape: only those two engines keep one. */
 const baseEngine = (base: { codex?: unknown }): Engine => (base.codex !== undefined ? 'codex' : 'claude')
 const browserTool = (name: string) => name.startsWith('mcp__zumibot_browser__')
@@ -827,6 +848,7 @@ export class ChatService {
   private readonly claude: EngineAdapter<ClaudeTurnConfig>
   private readonly codex: CodexEngine | null
   private readonly agy: AgyEngine | null
+  private readonly ollama: OllamaEngine | null
   private readonly grok: GrokEngine | null
   private readonly acp: AcpEngine | null
   private readonly agui: AguiEngine | null
@@ -849,6 +871,16 @@ export class ChatService {
           caps: () => this.caps('agy'),
           locate: () => agy.locate(),
           run: (o) => agy.run(o)
+        })
+      : null
+    const ollama = d.ollama
+    this.ollama = ollama
+      ? ollamaEngine({
+          caps: () => this.caps('ollama'),
+          url: () => ollama.url(),
+          dataDir: ollama.dataDir,
+          locate: () => ollama.locate(),
+          run: (o) => ollama.run(o)
         })
       : null
     const grok = d.grok
@@ -974,6 +1006,7 @@ export class ChatService {
       // No hook can block an Antigravity agent's call (`pause` off).
       case 'agy':
         return false
+      case 'ollama':
       // Nor a Grok agent's (`pause` off).
       case 'grok':
         return false
@@ -1149,7 +1182,7 @@ export class ChatService {
         : null
     // Zumi Bot's routine and workflow tools, last as in its main run, so its side run's tools match. Never a writer, and
     // no delete ask rules: the side guard blocks every call anyway.
-    const automation = !probe && agent === ZUMI_BOT_NAME ? this.automationTurn({ chatId, writable: false }, { side: true }) : null
+    const automation = !probe && (agent === ZUMI_BOT_NAME || isVoiceAssistant(agent)) ? this.automationTurn({ chatId, writable: false }, { side: true }) : null
     // Only when the main run had one (never Codex), after the automations as there; it refuses every call, as the guard does.
     const proc =
       !probe && this.sideBases.get(`${chatId}\n${agent}`)?.processes
@@ -1161,12 +1194,15 @@ export class ChatService {
         ? this.recallTurn({ chatId, agent: () => agent, turn: randomUUID(), side: true })
         : null
     // Mini-Apps bridge: in side runs refuses all calls; in probes allows list/get/set_data and refuses update.
-    const miniApp = this.miniAppTurn({
-      chatId,
-      agent: () => agent,
-      turn: randomUUID(),
-      ...(probe ? { probe: true as const } : { side: true as const })
-    })
+    // None for the Voice Assistant, as in its main run.
+    const miniApp = isVoiceAssistant(agent)
+      ? null
+      : this.miniAppTurn({
+          chatId,
+          agent: () => agent,
+          turn: randomUUID(),
+          ...(probe ? { probe: true as const } : { side: true as const })
+        })
     if (!todo && !vault && !ask && !screen && !automation && !proc && !recall && !miniApp) return browser
     return {
       args: [
@@ -2387,6 +2423,12 @@ export class ChatService {
       }
       // A Claude command reads as one only at the start of the message, so a reply's quote goes after it (messagePrompt).
       const { noted, blocks } = await messagePrompt(user, history, meta.agentName, bridges, pathOf)
+      // Optional semantic memory RAG (Mem0 / CortexDB): skips Voice Assistant (which recalls directly in voice_link.py) and slash commands.
+      const semanticNote =
+        !isVoiceAssistant(meta.agentName) && this.d.semanticRecall
+          ? await this.d.semanticRecall.recallNote(chatId, meta.agentName, user.text).catch(() => null)
+          : null
+      const notedWithMemory = semanticNote ? (noted ? `${noted}\n\n${semanticNote}` : semanticNote) : noted
       // Versions first: a failure or crash between the two writes leaves the old tail stored twice, never lost, and
       // the next edit or switch reads the shown item's index (an unmarked original counts as slot 0) and reuses or drops
       // the empty slot this left.
@@ -2405,7 +2447,7 @@ export class ChatService {
       // Only for a message the user typed (an edit and a resend too), never a routine's, a workflow's or another agent's ask.
       // Never for a website visitor: the call costs money outside the embed's own cap (website-embed.md).
       const acknowledge = meta.embed ? undefined : this.d.acknowledge
-      if (acknowledge && !t.extra?.auto && user.from === undefined && !user.run) {
+      if (acknowledge && !t.extra?.auto && user.from === undefined && !user.run && !isVoiceAssistant(meta.agentName)) {
         const userId = user.id
         acknowledge({
           chatId,
@@ -2447,6 +2489,12 @@ export class ChatService {
           model = pick !== undefined ? { run: pick } : {}
           break
         }
+        // Ollama has no command models: its session runs on a model picked by hand, else the agent file's or default pulled model.
+        case 'ollama': {
+          const pick = engineChatModel('ollama', meta)
+          model = pick !== undefined ? { run: pick } : {}
+          break
+        }
         // Grok has no command models either: a model picked by hand, else the agent file's.
         case 'grok': {
           const pick = engineChatModel('grok', meta)
@@ -2472,10 +2520,10 @@ export class ChatService {
         permissionMode: engineChatMode(engine, meta),
         effort: engineChatEffort(engine, meta),
         sessionId: stale ? null : meta.sessionId,
-        prompt: withImages(noted, blocks),
+        prompt: withImages(notedWithMemory, blocks),
         seedPrompt: () =>
           withImages(
-            buildSeedPrompt(withNotes(withPicksAll(withReplies(withCommands(history, meta.agentName, bridges))), pathOf), noted),
+            buildSeedPrompt(withNotes(withPicksAll(withReplies(withCommands(history, meta.agentName, bridges))), pathOf), notedWithMemory),
             blocks
           ),
         extraArgs: addDirArgs(items, this.d.files.dirOf(chatId)),
@@ -2661,7 +2709,7 @@ export class ChatService {
       // Like the turn's own message, a steer gets a line on how the agent takes it in (docs/architecture/ui.md, Ack line).
       const ackSteer = (user: UserItem) => {
         const acknowledge = this.d.acknowledge
-        if (!acknowledge) return
+        if (!acknowledge || isVoiceAssistant(spec.agentName)) return
         acknowledge({ chatId, agent: spec.agentName, user, lastReply: '', todos: false, signal: steerAckStop.signal, earlier: turnUser })
           .then((ack) => {
             if (ack === null || steerAckStop.signal.aborted) return
@@ -2772,18 +2820,19 @@ export class ChatService {
     // socket on the host, and sudo cannot raise a sandboxed process anyway. A function: the isolation level is read later.
     const inputable = () => this.d.inputTurns !== undefined && screenableRun && engine === 'claude' && isolationOf() === 'off'
     const ownScreen = (name: string) => screenBridged && name === SCREEN_TOOL_NAME
-    // Zumi Bot only, never a Compact. It never joins a room; the author check keeps a room turn out all the same.
-    // Only a message the user typed may change routines and workflows.
+    // Zumi Bot, and the Voice Assistant read-only, never a Compact. Neither joins a room; the author check keeps a room turn out.
+    // Only a message the user typed to Zumi Bot may change routines and workflows: Jarvis hands a change to Zumi Bot.
+    const voiceReader = isVoiceAssistant(spec.agentName)
     const automatable =
       this.d.automationTurns !== undefined &&
       spec.author === undefined &&
-      spec.agentName === ZUMI_BOT_NAME &&
+      (spec.agentName === ZUMI_BOT_NAME || voiceReader) &&
       !spec.compact &&
       !embed &&
       engine === 'claude' &&
       !guestTurn
     // Never for a guest's message either: it is not the owner's typing (belt: a guest turn gets no automation bridge at all).
-    const automationWritable = spec.auto !== true && !guestTurn
+    const automationWritable = spec.auto !== true && !guestTurn && !voiceReader
     let automationBridged = false // as todoBridged: only our own bridge's tools skip the card
     // A delete is never ours to allow: it always gets the user's card.
     const ownAutomation = (name: string) => automationBridged && automationTool(name) && !confirmOnly(name)
@@ -2811,6 +2860,8 @@ export class ChatService {
       }
       return false
     }
+    let mem0Bridged = false // opt-in Mem0 MCP bridge (off by default): auto-allowed only when attached by us
+    const ownMem0 = (name: string) => mem0Bridged && name.startsWith(MEM0_TOOL_PREFIX)
     const ownProcess = (name: string) => processBridged && name.startsWith(PROCESS_TOOL_PREFIX) && name !== PROCESS_START_TOOL
     // A turn that started in Plan plans until its plan card is approved: no process starts before that.
     let planApproved = false
@@ -3441,6 +3492,12 @@ export class ChatService {
             tap?.decided(e.requestId, { kind: 'allowedByZumiBot', why: 'miniapps' })
             break
           }
+          // Opt-in Mem0 MCP bridge: user explicitly enabled Mem0 MCP for their agents, so skip manual approval cards.
+          if (ownMem0(e.toolName)) {
+            reply(allowResponse(e.requestId, e.input))
+            tap?.decided(e.requestId, { kind: 'allowedByZumiBot', why: 'recall' })
+            break
+          }
           // list, logs, wait and stop touch only this chat's processes and start nothing: no card, rule or risk hint.
           if (ownProcess(e.toolName)) {
             reply(allowResponse(e.requestId, e.input))
@@ -3907,6 +3964,7 @@ export class ChatService {
       recallBridged = false
       miniAppBridged = false
       ownedMiniApps = new Set()
+      mem0Bridged = false
       runPrefixes = {}
       runOff = []
       blockedRounds = 0
@@ -3929,23 +3987,27 @@ export class ChatService {
       let proc: ProcessTurn | null = null
       let recall: RecallTurn | null = null
       let miniApp: MiniAppTurn | null = null
+      let mem0: Mem0Turn | null = null
       // One id for the browser turn and the vault's approvals: the fill call runs in the browser manager under it.
       const turnId = randomUUID()
       const vaultOpen = { value: true }
       const unregisterVault = this.d.vaultApprovals?.registerTurn(turnId, vaultCard(vaultOpen))
       const screenOpen = { value: true }
       const inputOpen = { value: true }
+      // The Voice Assistant skips only the heavy bridges (browser, desktop, screen, terminal input): each starts a session per
+      // turn. It keeps the core ones (board, asks, vault, processes, recall, Mem0) so it can act; they start in parallel.
+      const voiceLean = isVoiceAssistant(spec.agentName)
       try {
-        // The browser is a bridge: an engine without `bridges` (ACP) gets none, not even the unavailable prompt.
-        if (this.d.browserTurns && caps.bridges) {
+        // The browser is a bridge: an engine without `bridges` (ACP) or the lean Voice Assistant gets none.
+        if (this.d.browserTurns && caps.bridges && !voiceLean) {
           if (browserProfileId === undefined) browserProfileId = await this.d.browserTurns.profileId(ruleAgent(), chatId)
           const profileId = browserProfileId
           browser = profileId === null ? noBrowserTurn() : await this.d.browserTurns.create({ profileId, chatId, turnId }, handoffCard())
           slot.disposeBrowser = () => browser!.dispose()
           notePrivateValues(privateValues, 'browser', browser.env)
         }
-        // The `desktop` cap: off for Codex until its guards are proven there, so that agent's run gets no desktop, whatever its file says.
-        if (this.d.desktopTurns && caps.desktop) {
+        // The `desktop` cap: off for Codex until its guards are proven there, and off for lean Voice Assistant.
+        if (this.d.desktopTurns && caps.desktop && !voiceLean) {
           // Planned once, like the browser profile: a retry after a clear, delete or rename never rebinds.
           desktopPlan ??= await this.d.desktopTurns.plan(ruleAgent(), chatId)
           const plan = desktopPlan
@@ -4036,12 +4098,12 @@ export class ChatService {
           if (value) privateValues.set(value, '[private browser value]')
         // Also on every attempt: the tool never comes and goes between a chat's turns. The attempt's turn id owns the look and is
         // what closeScreenCards matches (`request.turnId`); the card's own `turn` stamp is spec.turnId.
-        if (screenable) screen = this.screenTurn({ chatId, turnId, agent: ruleAgent }, screenCard(screenOpen))
+        if (screenable && !voiceLean) screen = this.screenTurn({ chatId, turnId, agent: ruleAgent }, screenCard(screenOpen))
         screenBridged = screen !== null
         for (const value of [screen?.env.ZUMIBOT_SCREEN_CAPABILITY, screen?.env.ZUMIBOT_SCREEN_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // Also on every attempt, so the prompt never varies between a chat's turns. Env only: no tool, no MCP server.
-        if (inputable()) input = this.inputTurn({ chatId, turnId, agent: ruleAgent }, inputCard(inputOpen))
+        if (inputable() && !voiceLean) input = this.inputTurn({ chatId, turnId, agent: ruleAgent }, inputCard(inputOpen))
         for (const value of [input?.env.ZUMIBOT_INPUT_CAPABILITY, input?.env.ZUMIBOT_INPUT_IPC])
           if (value) privateValues.set(value, '[private browser value]')
         // Zumi Bot's, also on every attempt, so its tools never come and go between turns. Whether it may write is the turn's.
@@ -4063,7 +4125,8 @@ export class ChatService {
           if (value) privateValues.set(value, '[private browser value]')
         // Pinned Mini-Apps bridge on every bridged attempt so tools stay stable across turns.
         // Codex auto mode gives MCP calls no client review, so Codex runs get a read-only bridge (`miniapps_list` and `miniapps_get` only).
-        if (caps.bridges) {
+        // Not for the Voice Assistant: it hands Mini-App work to other agents.
+        if (caps.bridges && !voiceLean) {
           miniApp = this.miniAppTurn({
             chatId,
             agent: ruleAgent,
@@ -4077,6 +4140,10 @@ export class ChatService {
         }
         for (const value of [miniApp?.env.ZUMIBOT_MINIAPPS_CAPABILITY, miniApp?.env.ZUMIBOT_MINIAPPS_IPC])
           if (value) privateValues.set(value, '[private browser value]')
+        // Opt-in Mem0 MCP bridge (off by default): attached only when enabled in Settings.
+        if (this.d.mem0Turns && caps.bridges) mem0 = this.d.mem0Turns.create(ruleAgent())
+        mem0Bridged = mem0 !== null
+        if (mem0?.env.ZUMIBOT_MEMORY_TOKEN) privateValues.set(mem0.env.ZUMIBOT_MEMORY_TOKEN, '[private memory token]')
         // The agent's API keys: env for a main run only (a Compact runs no tools), but the values are scrubbed from a Compact's output too.
         const keys = this.vaultKeys(ruleAgent())
         scrub = keys.scrub
@@ -4119,6 +4186,7 @@ export class ChatService {
             case 'agy':
               keyEnv = undefined
               break
+            case 'ollama':
             // Nor beside a Grok agent (`vaultKeys` off).
             case 'grok':
               keyEnv = undefined
@@ -4204,10 +4272,16 @@ export class ChatService {
             ? await this.codex!.definitionOf(spec.agentName).catch(() => null)
             : engine === 'agy'
               ? await this.d.agy!.definitionOf(spec.agentName).catch(() => null)
-              : engine === 'grok'
-                ? await this.d.grok!.definitionOf(spec.agentName).catch(() => null)
-                : null
-        const thinking = engine === 'claude' && this.d.thinkingDisplay ? await this.d.thinkingDisplay(bin).catch(() => false) : false
+              : engine === 'ollama'
+                ? await this.d.ollama!.definitionOf(spec.agentName).catch(() => null)
+                : engine === 'grok'
+                  ? await this.d.grok!.definitionOf(spec.agentName).catch(() => null)
+                  : null
+        const ollamaFallbackModel =
+          engine === 'ollama' && !ollamaModel(spec.model ?? def?.model)
+            ? await this.d.ollama?.defaultModel().catch(() => null)
+            : null
+        const thinking = !voiceLean && engine === 'claude' && this.d.thinkingDisplay ? await this.d.thinkingDisplay(bin).catch(() => false) : false
         // A Stop pressed during the awaits above found no process to stop.
         if (r.reason || embedTimedOut) return { exitCode: null, signal: null, stderr: '', spawnError: null, result: null, stopped: true }
         switch (engine) {
@@ -4291,6 +4365,7 @@ export class ChatService {
           // No side questions (`btw` off): Antigravity uses ACP v1, which has no read-only fork to answer from.
           case 'agy':
             break
+          case 'ollama':
           // Nor for Grok (`btw` off): the same ACP v1 limit.
           case 'grok':
             break
@@ -4319,6 +4394,8 @@ export class ChatService {
           automation ||
           proc ||
           recall ||
+          miniApp ||
+          mem0 ||
           desktop ||
           compactEnv ||
           tmpEnv ||
@@ -4339,6 +4416,7 @@ export class ChatService {
                 ...proc?.env,
                 ...recall?.env,
                 ...miniApp?.env,
+                ...mem0?.env,
                 ...desktop?.env,
                 ...compactEnv,
                 ...tmpEnv,
@@ -4404,9 +4482,9 @@ export class ChatService {
               model: codexModel(spec.model ?? def?.model),
               permissionMode: spec.permissionMode === 'manual' ? 'manual' : this.d.permissionMode,
               ...(codexCompactAt !== null ? { autoCompactTokenLimit: codexCompactAt } : {}),
-              baseInstructions: [def?.body ?? '', system, browser?.prompt].filter(Boolean).join('\n\n'),
+              baseInstructions: [def?.body ?? '', system, browser?.prompt, mem0?.prompt].filter(Boolean).join('\n\n'),
               // The same order as the Claude run's --mcp-config flags. Automations never apply: Zumi Bot is a Claude agent.
-              mcpServers: codexServers([browser?.mcp, todo?.mcp, vault?.mcp, ask?.mcp, screen?.mcp, recall?.mcp, miniApp?.mcp]),
+              mcpServers: codexServers([browser?.mcp, todo?.mcp, vault?.mcp, ask?.mcp, screen?.mcp, recall?.mcp, miniApp?.mcp, mem0?.mcp]),
               ...(guarded ? { hooks: codexHooks } : {})
             }
           })
@@ -4415,7 +4493,7 @@ export class ChatService {
           this.claude.start(turnOf(env), {
             agentName: spec.agentName,
             model: spec.model,
-            effort: spec.effort,
+            effort: spec.effort ?? (voiceLean ? 'low' : undefined),
             permissionMode: runModeNow,
             // Several --mcp-config flags all load. The browser's stays first, then to-dos, vault, asks, screen and Zumi Bot's automations: the
             // order sideBrowser joins them in for side runs; the desktop's server goes after them. buildArgs merges the automations' and
@@ -4434,13 +4512,14 @@ export class ChatService {
               ...(proc?.args ?? []),
               ...(recall?.args ?? []),
               ...(miniApp?.args ?? []),
+              ...(mem0?.args ?? []),
               ...(desktop?.args ?? []),
               ...(claudePause ? ['--settings', claudePause.settings] : []),
               ...allowArgs,
               ...(vaultGuard ? ['--settings', vaultGuard] : []),
               ...(sandboxSettings ? ['--settings', sandboxSettings] : [])
             ],
-            appendSystemPrompt: [system, browser?.prompt, desktop?.prompt].filter(Boolean).join('\n\n'),
+            appendSystemPrompt: [system, browser?.prompt, desktop?.prompt, mem0?.prompt].filter(Boolean).join('\n\n'),
             thinking,
             ...(steering ? { replayUser: true } : {})
           })
@@ -4464,8 +4543,22 @@ export class ChatService {
               ...(spec.effort !== undefined ? { effort: spec.effort } : {}),
               permissionMode: agyRunMode,
               addDirs: addDirsOf(spec.extraArgs),
-              systemPrompt: [def?.body ?? '', system].filter(Boolean).join('\n\n'),
-              requestTag: randomUUID()
+              systemPrompt: [def?.body ?? '', system, browser?.prompt, mem0?.prompt].filter(Boolean).join('\n\n'),
+              requestTag: randomUUID(),
+              // The same bridges, in the same order, as a Codex thread's; each server's tokens come from the run env.
+              mcpServers: codexServers([browser?.mcp, todo?.mcp, vault?.mcp, ask?.mcp, screen?.mcp, recall?.mcp, miniApp?.mcp, mem0?.mcp]).map(
+                (m) => acpMcpServer(m, env ?? {})
+              )
+            }
+          )
+        }
+        const ollamaRun = (): RunHandle => {
+          const pickedModel = ollamaModel(spec.model ?? def?.model) ?? ollamaFallbackModel ?? ''
+          return this.ollama!.start(
+            { ...turnOf(env), env: env ?? {} },
+            {
+              model: pickedModel,
+              systemPrompt: [def?.body ?? '', system].filter(Boolean).join('\n\n')
             }
           )
         }
@@ -4527,6 +4620,9 @@ export class ChatService {
           case 'agy':
             handle = agyRun()
             break
+          case 'ollama':
+            handle = ollamaRun()
+            break
           case 'grok':
             handle = grokRun()
             break
@@ -4586,6 +4682,7 @@ export class ChatService {
           case 'agy':
             promptReached = attemptSession !== null
             break
+          case 'ollama':
           case 'grok':
             promptReached = attemptSession !== null
             break
@@ -4767,6 +4864,10 @@ export class ChatService {
           bin = (await this.agy?.locate()) ?? null
           missing = notFoundText(engine, '')
           break
+        case 'ollama':
+          bin = (await this.ollama?.locate()) ?? null
+          missing = notFoundText(engine, '')
+          break
         case 'grok':
           bin = (await this.grok?.locate()) ?? null
           missing = notFoundText(engine, '')
@@ -4821,7 +4922,7 @@ export class ChatService {
               this.d.processTurns && caps.processes && caps.bridges && isolationOf() === 'off' && !guestTurn ? PROCESS_SYSTEM : '',
               recallScope !== null ? recallSystem(recallScope) : '',
               !caps.remote ? RUN_SYSTEM : '',
-              !caps.remote ? MINIAPP_SYSTEM : '',
+              !caps.remote && !isVoiceAssistant(spec.agentName) ? MINIAPP_SYSTEM : '',
               asks,
               screenable ? SCREEN_SYSTEM : '',
               inputable() ? INPUT_SYSTEM : ''
@@ -4831,7 +4932,7 @@ export class ChatService {
         // The list's state after the message, for the CLI only (never an item). Compact gets none: /compact is the whole message.
         // Not without the bridges (ACP): the note names the to-do tools, which such a run does not have.
         const withTodoNote = async (content: UserContent, force: boolean): Promise<UserContent> => {
-          if (!this.d.todos || spec.compact || !caps.bridges) return content
+          if (!this.d.todos || spec.compact || !caps.bridges || isVoiceAssistant(spec.agentName)) return content
           todoReadRev = undefined // a reseed's read replaces the first attempt's
           try {
             const note = await this.d.todos.note(chatId, ruleAgent(), { force, asked: spec.todoAsked === true })
@@ -4881,6 +4982,8 @@ export class ChatService {
               return o.missingSession === true
             case 'agy':
               return o.missingSession === true
+            case 'ollama':
+              return false
             case 'grok':
               return o.missingSession === true
             // A failed resume or load (or an agent that resumes none) says so itself: one reseed, as Codex's.

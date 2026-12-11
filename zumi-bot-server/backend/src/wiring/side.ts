@@ -239,6 +239,8 @@ export function wireSide(ctx: Pick<WiringContext, 'broadcast'>, needs: SideNeeds
           // No side questions for Antigravity (`btw` off): ACP v1 has no read-only fork to answer from.
           case 'agy':
             return null
+          case 'ollama':
+            return null
           // Nor for Grok (`btw` off): ACP v1 has no read-only fork to answer from.
           case 'grok':
             return null

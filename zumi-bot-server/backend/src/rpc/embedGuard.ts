@@ -154,6 +154,7 @@ export const NO_CHAT_AREAS: ReadonlySet<string> = new Set([
   'approvals',
   'attachments',
   'audit',
+  'liveVoice',
   'backup',
   'browsers',
   'desktops',

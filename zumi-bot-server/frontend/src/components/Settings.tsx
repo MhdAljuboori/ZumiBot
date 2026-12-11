@@ -27,6 +27,7 @@ import { UsageView } from './UsageView'
 import { VaultSettings } from './VaultSettings'
 import { AuditLogSettings } from './AuditLogSettings'
 import { VoiceSettings } from './VoiceSettings'
+import { LocalAiSettings } from './LocalAiSettings'
 import { WebsiteSettings } from './WebsiteSettings'
 import { SearchSelect } from './SearchSelect'
 import { Markdown } from './Markdown'
@@ -47,6 +48,7 @@ const ICONS: Record<SettingsSection, MenuIconName> = {
   invites: 'users',
   website: 'browser',
   voice: 'mic',
+  'local-ai': 'sparkles',
   jev: 'sparkles',
   usage: 'chart',
   sync: 'sync',
@@ -625,7 +627,8 @@ export function SettingsPage(p: PageProps) {
         {p.section === 'invites' && <InvitesSettings />}
         {p.section === 'website' && <WebsiteSettings agents={p.agents} />}
         {p.section === 'audit' && <AuditLogSettings chatTitle={p.chatTitle} onOpenItem={p.onOpenItem} />}
-        {p.section === 'voice' && <VoiceSettings agents={p.agents} />}
+        {p.section === 'voice' && <VoiceSettings agents={p.agents} onSection={p.onSection} />}
+        {p.section === 'local-ai' && <LocalAiSettings />}
         {p.section === 'jev' && <JevSettings />}
         {p.section === 'sync' && <SyncSettings serverCount={p.serverCount} />}
         {p.section === 'backup' && <BackupSettings />}

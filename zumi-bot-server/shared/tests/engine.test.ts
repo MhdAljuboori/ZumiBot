@@ -195,8 +195,8 @@ test('sessionMark and markEngine: Claude is the absent mark, every other engine 
 })
 
 test('ENGINES lists every engine once, with its label', () => {
-  expect(ENGINES).toEqual(['claude', 'codex', 'agy', 'grok', 'acp', 'ag-ui'])
-  expect(ENGINES.map((e) => ENGINE_LABEL[e])).toEqual(['Claude', 'Codex', 'Antigravity', 'Grok', 'ACP', 'AG-UI'])
+  expect(ENGINES).toEqual(['claude', 'codex', 'agy', 'ollama', 'grok', 'acp', 'ag-ui'])
+  expect(ENGINES.map((e) => ENGINE_LABEL[e])).toEqual(['Claude', 'Codex', 'Antigravity', 'Ollama (Local)', 'Grok', 'ACP', 'AG-UI'])
 })
 
 test("engineCaps: ACP has only files, rooms and questions (the design's column)", () => {
@@ -237,7 +237,7 @@ test('agy engine: caps, refusals, marks and modelFits', () => {
     btw: false,
     compact: false,
     rewind: false,
-    bridges: false,
+    bridges: true,
     cost: false,
     isolation: false
   })
@@ -255,7 +255,7 @@ test('agy engine: caps, refusals, marks and modelFits', () => {
 test('grok engine: provider, label, caps like agy, refusals', () => {
   expect(parseProvider('grok')).toBe('grok')
   expect(ENGINE_LABEL.grok).toBe('Grok')
-  expect(engineCaps('grok')).toEqual(engineCaps('agy'))
+  expect(engineCaps('grok')).toEqual({ ...engineCaps('agy'), bridges: false }) // agy now takes the bridges; grok does not
   expect(capRefusal('grok', 'pause')).toContain('Grok')
   expect(roomRefusal('grok', 'Gem')).toContain('Grok')
   expect(GROK_REFUSALS.notFound).toContain('`grok`')
@@ -266,7 +266,7 @@ test('grok engine: provider, label, caps like agy, refusals', () => {
 })
 
 test('byEngine: a stored name no engine has gets the fallback, never a prototype member', () => {
-  const table = { claude: 1, codex: 2, agy: 5, grok: 6, acp: 3, 'ag-ui': 4 }
+  const table = { claude: 1, codex: 2, agy: 5, ollama: 6, grok: 7, acp: 3, 'ag-ui': 4 }
   expect(byEngine(table, 'codex', 0)).toBe(2)
   for (const name of ['toString', 'constructor', '__proto__', 'gemini']) expect(byEngine(table, name, 0)).toBe(0)
   expect(engineCaps('toString' as 'claude')).toEqual(engineCaps('claude'))
