@@ -484,7 +484,7 @@ export function createApi(
       move: (id, status) => call('todos:move', id, status),
       setPriority: (id, priority) => call('todos:setPriority', id, priority),
       setNightAttempts: (id, agents, folder) => call('todos:setNightAttempts', id, agents, folder),
-      comment: (id, text, replyTo) => call('todos:comment', id, text, replyTo ?? null),
+      comment: (id, text, replyTo, files) => call('todos:comment', id, text, replyTo ?? null, files ?? []),
       editComment: (id, commentId, text) => call('todos:editComment', id, commentId, text),
       deleteComment: (id, commentId) => call('todos:deleteComment', id, commentId),
       onChanged: (cb) => rpc.on('todos:changed', (p: { rev: number }) => cb(p.rev))

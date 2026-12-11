@@ -2,6 +2,12 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.7.2 — 2026-12-11
+
+- Website chat: agent and **Support team** replies now render markdown (headings, lists, quotes, tables, code, bold, italic and links). On phones 480px wide or less the chat fills the whole screen, hides the bubble while open and respects notch safe areas. The composer is one rounded box with the send button inside, and the support reply box matches the normal composer width and stacks its button under the text on narrow screens.
+- Task board cards: comments take up to four images (paste, drop or pick); thumbnails open the viewer, agents see them, and deleting the comment removes the files. Comments show at once and post in the background, with **Retry** and **Discard** if posting fails.
+- Clicking a row in the to-do panel opens the card in the board dialog instead of expanding it inline.
+
 ## v0.7.1 — 2026-12-11
 
 - Grok agents: choose **Grok** as an agent's engine in Agent Studio to run it on the Grok Build CLI (`grok`), in single chats and rooms, with Grok's own models in the model picker. Grok asks before edits and commands with ZumiBot's approval cards, offers **Ask permissions** and **Plan mode** only, and has no effort setting.

@@ -1289,6 +1289,11 @@ export default function App() {
       setView({ kind: 'empty' })
     })
   }, []) // navigate reads only refs and setters
+  // A row in the side panel's To-dos opens its card in the board's dialog; a popout has no board, so the main window does.
+  const openCardFromPanel = useCallback(
+    (taskId: string) => (popout ? openOutsidePopout(todosPath(taskId)) : openTodoCard(taskId)),
+    [openTodoCard]
+  )
 
   // A chat opened from the list stays open, with its archived note, once the sidebar is back.
   const closeArchived = (): void => {
@@ -4356,6 +4361,7 @@ export default function App() {
                         setShowRequest((r) => ({ chatId: shownChat.id, itemId, n: (r?.n ?? 0) + 1 }))
                         closeFilesIfNarrow()
                       }}
+                      onOpenCard={openCardFromPanel}
                     />
                   ) : shownSideView === 'files' && shownChat ? (
                     <FilesPanel

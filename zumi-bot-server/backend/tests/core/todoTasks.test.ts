@@ -773,6 +773,17 @@ describe('task tools and texts', () => {
     expect(TASK_QUESTIONS_DENIED).toContain('mcp__zumibot_todos__ask_user')
   })
 
+  it("names a comment's images for get_files, and says which images a mention message carries", () => {
+    const img = { id: 'f1', name: 'bug.png', mime: 'image/png', size: 3, kind: 'image' as const }
+    const comments = [{ id: 'a', text: '', by: 'user', at: 10, files: [img] }]
+    expect(taskMessage({ text: 'T', description: undefined, comments })).toBe(
+      'Task: T\n\nComments on the card:\n\nThe user:\n> [image: bug.png (file ID: f1)]'
+    )
+    const c = { id: 'c', text: 'Why?', by: 'user', at: 20, files: [img, { ...img, id: 'f2' }] }
+    const ask = commentAsk({ id: 't', text: 'T', description: undefined, comments: [c] }, c, [], 1, 2)
+    expect(ask.before).toContain("The card's image is attached to this message.\n\nThe comment's 2 images are attached to this message.")
+  })
+
   it('splits the mention message around the comment without changing it', () => {
     const c = { id: 'c3', text: 'Fix\nthis @a /card', by: 'user', at: 30 }
     const bare = { id: 't1', text: 'T', description: undefined, comments: [c] }
@@ -1060,6 +1071,16 @@ describe('CommentAsks', () => {
     await vi.waitFor(async () => expect((await item(id)).comments).toHaveLength(6))
     expect(sent[2]!.files).toEqual([])
     expect(sent[2]!.prompt).not.toContain('attached to this message')
+  })
+
+  it("posts a comment's own images on the card and sends them with its mention", async () => {
+    const id = await card()
+    await asks.comment(id, '@work-assistant what is wrong here?', null, [await stage('bug.png')])
+    await vi.waitFor(async () => expect((await item(id)).comments).toHaveLength(2))
+    expect((await item(id)).comments![0]!.files!.map((f) => f.name)).toEqual(['bug.png'])
+    expect(sent[0]!.files).toEqual(['bug.png'])
+    expect(sent[0]!.prompt).toContain("The comment's image is attached to this message.")
+    expect(sent[0]!.prompt).not.toContain("The card's image")
   })
 
   it('reuses the same chat for a later mention and threads a reply to a reply under the top comment', async () => {

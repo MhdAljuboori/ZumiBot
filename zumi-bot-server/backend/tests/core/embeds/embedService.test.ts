@@ -1365,7 +1365,7 @@ describe('EmbedService.putBack', () => {
     await flush()
     s.giveBack(chat.id)
     s.putBack(chat.id, { embedId: embed.id, visitorId: V1 }, taken)
-    await flush()
+    await until(() => turns.length >= 2)
     expect(turns.map((t) => t.text)).toEqual(['first', 'second'])
   })
 

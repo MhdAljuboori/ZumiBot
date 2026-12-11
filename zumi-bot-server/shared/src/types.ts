@@ -955,7 +955,8 @@ export interface ZumiBotApi {
     setNightAttempts(id: string, agents: string[] | null, folder: string | null): Promise<void>
     // Comments: anyone's on any card; only its author edits or deletes one (a deleted one stays a tombstone for sync).
     /** `replyTo`: the comment it answers. An `@agent` in a top-level comment has that agent answer under it. */
-    comment(id: string, text: string, replyTo?: string | null): Promise<void>
+    // `files`: staged image ids (at most TODO_COMMENT_FILES_MAX), moved onto the card with the comment.
+    comment(id: string, text: string, replyTo?: string | null, files?: string[]): Promise<void>
     editComment(id: string, commentId: string, text: string): Promise<void>
     deleteComment(id: string, commentId: string): Promise<void>
     onChanged(cb: (rev: number) => void): () => void // fires on every change, also at an unchanged rev
