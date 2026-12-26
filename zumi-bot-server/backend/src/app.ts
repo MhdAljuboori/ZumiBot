@@ -124,6 +124,7 @@ import { wireReplyOptions } from './wiring/replyOptions'
 import { wireCatchUp } from './wiring/catchUp'
 import { wireWelcome } from './wiring/welcome'
 import { wireRewrite } from './wiring/rewrite'
+import { wireCommit } from './wiring/commit'
 import { wireTour } from './wiring/tour'
 import { wireChatTitles } from './wiring/chatTitles'
 import { wireCoach } from './wiring/coach'
@@ -551,6 +552,7 @@ export async function startServer(
     const { catchUps } = wireCatchUp(ctx, { chats, claude, runEnv, usage })
     const { rewrites } = wireRewrite(ctx, { chats, agents, claude, runEnv, usage })
     const { tours } = wireTour(ctx, { chats, feed, gitChanges, vault, claude, runEnv, usage })
+    const { gitStaging, commitMessages } = wireCommit(ctx, { chats, feed, git, gitChanges, vault, claude, runEnv, usage })
     const { ratingStore, ratingService } = wireRatings(ctx, { chats })
     const twinWired = await wireTwin(ctx, {
       chats,
@@ -1526,6 +1528,8 @@ export async function startServer(
       wrapped,
       worktrees,
       gitChanges,
+      gitStaging,
+      commitMessages,
       tours,
       conflictRadar,
       github: { state: () => ghLocator.state(), prs: pullRequests, watcher: prWatcher },
@@ -1655,6 +1659,7 @@ export async function startServer(
         catchUps.close() // the same for its catch-up calls
         rewrites.close() // and the composer's rewrites
         tours.close() // and the diff tours
+        commitMessages.close() // and the commit messages
         chatTitles.close() // the same for its naming calls
         agentCoach.close() // the same for its check
         autoskill.close() // and Autoskill's sweep

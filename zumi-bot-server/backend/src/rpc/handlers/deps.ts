@@ -28,6 +28,8 @@ import type { CouncilService } from '../../core/chat/councilService'
 import type { ReadMarks } from '../../core/chat/readMarks'
 import type { CatchUps } from '../../core/chat/catchUpService'
 import type { WelcomeBack } from '../../core/welcome/welcomeBack'
+import type { CommitMessages } from '../../core/git/commitMessages'
+import type { GitStaging } from '../../core/git/staging'
 import type { Rewrites } from '../../core/chat/rewriteService'
 import type { TurnTimes } from '../../core/usage/turnTimes'
 import type { TurnCosts } from '../../core/usage/turnCosts'
@@ -352,6 +354,9 @@ export interface HandlerDeps {
   }
   /** The Changes panel's list and diffs (`core/git/changes.ts`); absent in tests that do not look at them. */
   gitChanges?: Pick<GitChangesService, 'list' | 'diff'>
+  /** The Changes panel's stage, discard and commit (`core/git/staging.ts`), and Haiku's commit message; absent as gitChanges is. */
+  gitStaging?: Pick<GitStaging, 'stage' | 'unstage' | 'discard' | 'commit'>
+  commitMessages?: Pick<CommitMessages, 'write'>
   /** Guided tours of a chat's diff (`core/tour/tourService.ts`). */
   tours: Pick<DiffTours, 'get' | 'start' | 'cancel' | 'forget'>
   /** Cross-worktree conflict radar (`core/git/conflictRadar.ts`); absent in tests that do not look at it. */

@@ -70,7 +70,7 @@ describe('itemPath and landingLabels', () => {
     ).toBe('')
   })
   it('lands on the item, then its stand-ins, then its group', () => {
-    expect(landingLabels(speed)).toEqual(['Speed', 'Play button on replies', 'OpenRouter API key', 'Read replies aloud'])
+    expect(landingLabels(speed)).toEqual(['Speed', 'Read aloud on replies', 'OpenRouter API key', 'Read replies aloud'])
   })
 })
 

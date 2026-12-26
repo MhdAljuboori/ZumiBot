@@ -104,6 +104,7 @@
     "e2e:welcome": "npm run build && node zumi-bot-server/e2e/welcome.e2e.mjs",
     "e2e:worktrees": "npm run build && node zumi-bot-server/e2e/worktrees.e2e.mjs",
     "e2e:tour": "npm run build:server && node zumi-bot-server/e2e/diffTour.e2e.mjs",
+    "e2e:commit": "npm run build:server && node zumi-bot-server/e2e/commit.e2e.mjs",
     "e2e:search": "npm run build && node zumi-bot-server/e2e/search.e2e.mjs",
     "e2e:palette": "npm run build && node zumi-bot-server/e2e/palette.e2e.mjs",
     "e2e:todos": "npm run build && node zumi-bot-server/e2e/todos.e2e.mjs",

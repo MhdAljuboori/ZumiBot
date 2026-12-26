@@ -405,12 +405,24 @@ export interface GitStatus {
 /** How an uncommitted file differs from HEAD, from `git status --porcelain=v2`. */
 export type GitChangeKind = 'modified' | 'added' | 'deleted' | 'renamed' | 'copied' | 'typechange' | 'untracked' | 'conflicted'
 
+/** Where an uncommitted change sits, as VS Code groups it: `index` is staged, `work` is not. */
+export type GitArea = 'index' | 'work'
+
+/** One side of a file's change; a file staged and then edited again has both. */
+export interface GitAreaChange {
+  kind: GitChangeKind
+  added: number | null
+  removed: number | null
+}
+
 /** One row of the Changes panel. */
 export interface GitChangedFile {
   path: string // relative to the repo's top folder, `/`-separated
   from?: string // a rename's or copy's old path
   kind: GitChangeKind
   staged: boolean // some of the change is in the index
+  index?: GitAreaChange // its row under Staged Changes: the index against HEAD (uncommitted scope only)
+  work?: GitAreaChange // its row under Changes: the folder against the index; a conflicted file has neither
   submodule?: true // no text to show
   added: number | null // lines against HEAD; null when binary or not counted
   removed: number | null
@@ -986,7 +998,16 @@ export interface ZumiBotApi {
     // null outside a repo, once the worktree folder was removed, or for 'base' on a chat with no base commit.
     gitChanges(chatId: string, scope?: GitDiffScope): Promise<GitChanges | null>
     // One listed file on both sides: at HEAD (or at the base commit) and on disk; refused for a path the scope does not list now.
-    gitDiff(chatId: string, path: string, scope?: GitDiffScope): Promise<GitFileDiff>
+    // `area` (uncommitted only): just the staged part (HEAD to index) or the unstaged one (index to disk).
+    gitDiff(chatId: string, path: string, scope?: GitDiffScope, area?: GitArea): Promise<GitFileDiff>
+    // Stage, discard and commit (docs/architecture/git-commit.md). `top` is the list's own: refused once the chat reads another
+    // folder. `paths` null = every file, past the list's cap too; discard deletes, so it always names its files.
+    gitStage(chatId: string, top: string, paths: string[] | null): Promise<void>
+    gitUnstage(chatId: string, top: string, paths: string[] | null): Promise<void>
+    gitDiscard(chatId: string, top: string, paths: string[]): Promise<void>
+    gitCommit(chatId: string, top: string, message: string, stageAll: boolean): Promise<void>
+    // Haiku writes a message for what is staged, or for everything when nothing is. Costs money; rejects when no answer came.
+    gitCommitMessage(chatId: string): Promise<string>
     // The Changes panel's guided tour of the diff (docs/architecture/diff-tour.md). tourStart costs money, settles once the run
     // has started and is refused while one runs in this chat or its agent works; onTour says when it ends.
     tour(chatId: string, scope: GitDiffScope): Promise<import('./diffTour').TourView>

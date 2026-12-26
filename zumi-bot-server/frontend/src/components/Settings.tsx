@@ -10,6 +10,7 @@ import { editorTarget, loadSshHost, validSshHost } from '../state/editorLink'
 import { moveActive } from '../state/commandPalette'
 import { keepWarmLabel, mobileDevice, settingsLabel } from '../state/settings'
 import { itemPath, searchableItems, searchSettings, type SettingsItem } from '../state/settingsSearch'
+import { HistoryButtons } from './HistoryButtons'
 import type { EditorHandle } from './AgentEditor'
 import { BackupSettings } from './BackupSettings'
 import { ChannelsSettings } from './ChannelsSettings'
@@ -124,6 +125,7 @@ export function SettingsNav(p: NavProps) {
   return (
     <aside className={p.open ? 'sidebar settings-nav open' : 'sidebar settings-nav'} id="sidebar" data-testid="settings-nav">
       <div className="sidebar-head">
+        <HistoryButtons />
         <button type="button" className="settings-back" data-testid="settings-back" onClick={p.onBack}>
           <MenuIcon name="arrowLeft" />
           {p.backLabel}

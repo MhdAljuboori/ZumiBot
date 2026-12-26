@@ -750,6 +750,11 @@ const KEPT = [
   'chats:gitStatus',
   'chats:gitChanges',
   'chats:gitDiff',
+  'chats:gitStage',
+  'chats:gitUnstage',
+  'chats:gitDiscard',
+  'chats:gitCommit',
+  'chats:gitCommitMessage',
   'chats:tour',
   'chats:tourStart',
   'chats:tourCancel',
@@ -2513,6 +2518,35 @@ describe('createHandlers', () => {
       radar.chatChanged.mockClear()
       await hr['chats:remove'](c.id)
       expect(radar.chatChanged).toHaveBeenCalledWith(c.id)
+    })
+
+    it('the git writes ask the service for the chat, and check their arguments', async () => {
+      const svc = {
+        stage: vi.fn(async () => {}),
+        unstage: vi.fn(async () => {}),
+        discard: vi.fn(async () => {}),
+        commit: vi.fn(async () => {})
+      }
+      const commitMessages = { write: vi.fn(async (id: string) => `message for ${id}`) }
+      const hg = createHandlers({ ...handlerDeps, gitStaging: svc, commitMessages })
+      const c = await store.create('alpha', '/repo')
+      const m = expect.objectContaining({ id: c.id })
+      const load = expect.any(Function)
+      await hg['chats:gitStage'](c.id, '/repo', null)
+      expect(svc.stage).toHaveBeenCalledWith(m, load, '/repo', null)
+      await hg['chats:gitUnstage'](c.id, '/repo', ['a.ts'])
+      expect(svc.unstage).toHaveBeenCalledWith(m, load, '/repo', ['a.ts'])
+      await hg['chats:gitDiscard'](c.id, '/repo', ['a.ts'])
+      expect(svc.discard).toHaveBeenCalledWith(m, load, '/repo', ['a.ts'])
+      await hg['chats:gitCommit'](c.id, '/repo', 'Say it', true)
+      expect(svc.commit).toHaveBeenCalledWith(m, load, '/repo', 'Say it', true)
+      expect(await hg['chats:gitCommitMessage'](c.id)).toBe(`message for ${c.id}`)
+      // Discard deletes files, so "all of them" is never a thing to ask for.
+      await expect(hg['chats:gitDiscard'](c.id, '/repo', null)).rejects.toThrow(TypeError)
+      await expect(hg['chats:gitStage'](c.id, '/repo', [1])).rejects.toThrow(TypeError)
+      await expect(hg['chats:gitCommit'](c.id, '/repo', 'x'.repeat(10_001), false)).rejects.toThrow(TypeError)
+      await expect(hg['chats:gitStage']('nope', '/repo', null)).rejects.toThrow('Chat not found: nope')
+      await expect(h['chats:gitStage'](c.id, '/repo', null)).rejects.toThrow('Not in a git repository')
     })
 
     it('chats:gitChanges and chats:gitDiff ask the service for the chat, and check their arguments', async () => {
