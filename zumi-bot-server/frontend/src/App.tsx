@@ -1,5 +1,5 @@
 import { useTurnEtas } from './net/useTurnEtas'
-import { useTimeLeftOn } from './state/timeLeftPref'
+import { loadUiPref, useUiPref } from './state/uiPrefs'
 import { AUTOPILOT_REFUSALS } from '@zumibot/shared/autopilot'
 import {
   useCallback,
@@ -34,6 +34,7 @@ import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { ZUMI_LEARN_COMMAND } from '@zumibot/shared/learn'
 import { ZUMI_TEACH_COMMAND } from '@zumibot/shared/teach'
 import type { PickChip, PickRole } from '@zumibot/shared/picks'
+import type { TabOffer } from '@zumibot/shared/webTab'
 import { addPick, removePick, setRole, changeLocal, isLocal, keepPicks } from './state/draftPicks'
 import { AgentDesktopContext, DesktopShowContext, useAgentDesktop } from './useAgentDesktop'
 import { BrowserPanel } from './components/BrowserPanel'
@@ -218,7 +219,7 @@ import { openChatWindow, popoutBridge, popoutChatId } from './net/popout'
 import { panelPage } from './net/panel'
 import { NOT_IN_PANEL, lastPanelChat, rememberPanelChat } from './state/panel'
 import { usePanelShell } from './usePanelShell'
-import { PanelHeader, PanelHome } from './components/PanelPage'
+import { PanelHeader, PanelHome, PanelSettings } from './components/PanelPage'
 import { canPopOutMission, openChatFromMessage, openFromPopout, popOutMission } from './net/missionWindow'
 import { onBeforeSignedOut } from './net/signedOut'
 import type { ApprovalReply } from './state/approvals'
@@ -257,13 +258,14 @@ import { barTitle, pendingElsewhere } from './state/mobileBar'
 import { settingsLabel, shownSection, visibleSections } from './state/settings'
 import { sendsAsTask } from './state/tasks'
 import type { SendHow } from './state/sendKeys'
-import { createUndoSends, loadUndoSend, type HeldMessage } from './state/undoSend'
+import { createUndoSends, type HeldMessage } from './state/undoSend'
 import { explainText } from './state/reply'
 import { explainFileText, filesCount, withFileQuote } from './state/filesPanel'
 import { isChatView, isOpenBrowser, isOpenDesktop, panelLive, pendingHandoff, shownSide, type LiveView } from './state/sidePanel'
 import { useGitStatus } from './useGitStatus'
 import { useConflicts } from './useConflicts'
 import { SnowLayer } from './components/SnowLayer'
+import { PanelTabContext } from './components/TabChip'
 import { desktopApprovalPending } from './state/desktopView'
 import { screenPending } from './state/screenShare'
 import {
@@ -1569,7 +1571,9 @@ export default function App() {
     messageId?: string,
     how?: SendHow,
     picks: PickChip[] = NO_PICKS,
-    boxCleared = false
+    boxCleared = false,
+    // The side panel's open tab, read at the click; a held message brings its own.
+    tab: TabOffer | null = panelShell.takeTab()
   ): Promise<void> => {
     const at = latest.current
     const chat = at.chats.find((c) => c.id === chatId)
@@ -1620,7 +1624,8 @@ export default function App() {
         item.id,
         command,
         how === 'steer' ? true : undefined,
-        kept.refs.length > 0 ? kept.refs : undefined
+        kept.refs.length > 0 ? kept.refs : undefined,
+        tab ?? undefined
       )
       chatsStore.updatePending(chatId, drop)
     } catch (e) {
@@ -1742,13 +1747,13 @@ export default function App() {
       const { draftFiles: currentFiles, draftPicks: currentPicks } = chatsStore.getState()
       const files = currentFiles[chatId] ?? emptyDraftFiles
       const picks = currentPicks[chatId] ?? NO_PICKS
-      if (!loadUndoSend()) {
+      if (!loadUiPref('undoSend')) {
         await sendMessage(chatId, text, files, replies[chatId], true, pick, messageId, how, picks)
         return
       }
       // Undo send: the box empties now and the message waits a few seconds, its Undo pill over the box.
       chatsStore.clearComposer(chatId, picks.length > 0)
-      heldSends.hold(chatId, { text, files, replyTo: replies[chatId], pick, messageId, how, picks })
+      heldSends.hold(chatId, { text, files, replyTo: replies[chatId], pick, messageId, how, picks, tab: panelShell.takeTab() })
       return
     }
     if (route.kind === 'workflow') {
@@ -1788,7 +1793,19 @@ export default function App() {
   }
 
   fireHeld.current = (chatId, held) =>
-    void sendMessage(chatId, held.text, held.files, held.replyTo, true, held.pick, held.messageId, held.how, held.picks, true)
+    void sendMessage(
+      chatId,
+      held.text,
+      held.files,
+      held.replyTo,
+      true,
+      held.pick,
+      held.messageId,
+      held.how,
+      held.picks,
+      true,
+      held.tab ?? null
+    )
   const undoSend = (chatId: string): void => {
     const held = heldSends.undo(chatId)
     if (held === null) return
@@ -2178,6 +2195,13 @@ export default function App() {
   // Nor has the browser's side panel one inside it.
   const panelChatId = panelPage ? null : chatPanelId(shownChat)
   const panelShell = usePanelShell(shownChat?.id ?? null, onPicked)
+  const [panelSettings, setPanelSettings] = useState(false)
+  // A pick goes to a chat or waits on the list: neither shows under the settings.
+  useEffect(() => {
+    if (panelShell.picking) setPanelSettings(false)
+  }, [panelShell.picking])
+  const { tab: shellTab, setTabOff } = panelShell
+  const panelTab = useMemo(() => (panelPage ? { tab: shellTab, setOff: setTabOff } : null), [shellTab, setTabOff])
   // Chrome's side panel opens on the chat it was left on, once.
   const panelOpened = useRef(!panelPage)
   useEffect(() => {
@@ -2348,7 +2372,7 @@ export default function App() {
     if (connection !== 'connected' || missionRunning === '') return
     for (const id of missionRunning.split(',')) chatsStore.ensureItems(id)
   }, [missionRunning, connection])
-  const timeLeftOn = useTimeLeftOn()
+  const timeLeftOn = useUiPref('timeLeft')
   const turnEtas = useTurnEtas(connection === 'connected' && timeLeftOn)
   const turnCosts = useTurnCosts(connection === 'connected' && missionOpen)
   // Only the newest page of a chat loads, and a card can sit above it (a room member waits while the others work on):
@@ -3498,11 +3522,13 @@ export default function App() {
                     chat={shownChat}
                     agents={agents}
                     shell={panelShell}
+                    settings={panelSettings}
+                    onSettings={() => setPanelSettings(true)}
                     onBack={() => {
+                      if (panelSettings) return setPanelSettings(false)
                       rememberPanelChat(null)
                       navigationStore.setView({ kind: 'empty' })
                     }}
-                    onOpenFull={() => openOutsidePopout(shownChat ? pathFor(shownChat.id) : null)}
                   />
                 ) : popout ? (
                   <PopoutHeader
@@ -3574,11 +3600,15 @@ export default function App() {
                 {claudePath === null && <ClaudeBanner onPathFound={setClaudePath} />}
                 <div className="browser-workspace">
                   <div className="browser-chat">
-                    {routeChat !== null ? null : popout ? (
+                    {routeChat !== null ? null : panelPage && panelSettings ? (
+                      <PanelSettings />
+                    ) : popout ? (
                       shownChat ? (
                         <DispatchLinkContext.Provider value={dispatchLink}>
                           <RunLinkContext.Provider value={runLink}>
-                            <ChatView key={shownChat.id} {...chatViewProps(shownChat, openChatAgent ?? null)} popout />
+                            <PanelTabContext.Provider value={panelTab}>
+                              <ChatView key={shownChat.id} {...chatViewProps(shownChat, openChatAgent ?? null)} popout />
+                            </PanelTabContext.Provider>
                           </RunLinkContext.Provider>
                         </DispatchLinkContext.Provider>
                       ) : panelPage ? (

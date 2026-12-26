@@ -11,6 +11,7 @@ import os from 'node:os'
 import { join } from 'node:path'
 import { RUN_REFUSALS } from '@zumibot/shared/runBlocks'
 import { DEFAULT_NIGHT_SHIFT } from '@zumibot/shared/nightShift'
+import type { UiPrefs } from '@zumibot/shared/uiPrefs'
 import type { TurnCost } from '@zumibot/shared/missionControl'
 import { homeAsFolder } from '@zumibot/shared/allowRules'
 import { createHandlers, type BoardWork, type HandlerDeps, type Handlers } from '../../src/rpc/handlers'
@@ -111,6 +112,7 @@ let sidebar: SidebarStore
 let told: SidebarLayout[]
 let sectionsTold: { list: string; layout: SidebarLayout }[]
 let repliesTold: boolean[]
+let uiPrefsTold: Partial<UiPrefs>[]
 let approvals: ApprovalStore
 let approvalsTold: string[]
 let saveResult: unknown
@@ -206,6 +208,7 @@ beforeEach(async () => {
   told = []
   sectionsTold = []
   repliesTold = []
+  uiPrefsTold = []
   approvals = new ApprovalStore(dir)
   approvalsTold = []
   saveResult = { ok: true, name: 'new', renamedFrom: 'old' }
@@ -561,6 +564,7 @@ beforeEach(async () => {
     listSections: new ListSections(dir, (list, layout) => sectionsTold.push({ list, layout })),
     sidebarChanged: (l) => told.push(l),
     suggestedRepliesChanged: (on) => repliesTold.push(on),
+    uiPrefsChanged: (p) => uiPrefsTold.push(p),
     chatService: svc,
     groupService: { renameAgent: () => {} } as unknown as HandlerDeps['groupService'],
     councilService: councilSpy,
@@ -771,6 +775,8 @@ const KEPT = [
   'app:setHouseStyle',
   'app:getSuggestedReplies',
   'app:setSuggestedReplies',
+  'app:getUiPrefs',
+  'app:setUiPrefs',
   'app:getAiTitles',
   'app:getAutoskill',
   'app:getWelcomeBack',
@@ -800,6 +806,7 @@ const KEPT = [
   'packs:exportPlan',
   'packs:exportPreview',
   'packs:install',
+  'tab:answer',
   'teleport:bringBack',
   'teleport:cancel',
   'teleport:check',
@@ -2124,6 +2131,17 @@ describe('createHandlers', () => {
     expect(await h['app:getAiTitles']()).toBe(false)
     await expect(h['app:setAiTitles']('true')).rejects.toThrow(/on must be a boolean/)
     expect((await settings.get()).aiTitles).toBe(false)
+  })
+
+  it('app:setUiPrefs saves the named switches, tells every page, and rejects anything else', async () => {
+    expect(await h['app:getUiPrefs']()).toEqual({})
+    expect(await h['app:setUiPrefs']({ snow: false })).toEqual({ snow: false })
+    expect(await h['app:setUiPrefs']({ undoSend: false })).toEqual({ snow: false, undoSend: false })
+    expect(uiPrefsTold).toEqual([{ snow: false }, { snow: false, undoSend: false }])
+    for (const bad of [null, [], 'snow', { snow: 'off' }, { claudePath: true }, { snow: true, theme: true }])
+      await expect(h['app:setUiPrefs'](bad)).rejects.toThrow(TypeError)
+    expect(uiPrefsTold).toHaveLength(2)
+    expect(await h['app:getUiPrefs']()).toEqual({ snow: false, undoSend: false })
   })
 
   it('app:setSuggestedReplies saves a boolean, tells every tab, and rejects anything else', async () => {

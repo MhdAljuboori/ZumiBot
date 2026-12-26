@@ -2,6 +2,15 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.9.1 — 2026-12-26
+
+- Agents can use the tab beside the side panel: in Chrome's side panel, ask for something on the open page, such as "remove my phone number", and press **Allow** once. The agent reads, clicks and types in your own tab, with your sign-in, until its reply ends. A blue outline shows it at work, with a **Stop** button. It cannot read or fill in passwords, card numbers or one-time codes.
+- **Falling snow**, **Undo send** and **Time left** are now one choice for all your devices, not one per browser. If you had turned one off somewhere, it is off everywhere after the update.
+- Fixed: the Chrome extension ignored those three switches. It now follows them, and the new gear at the top of its panel changes them too.
+- The Chrome extension tells you when a newer version is ready: a notice at the bottom of the side panel takes you to the download in **Settings**, **Chrome extension**. **Not now** hides it until the next version. Releases that leave the extension as it is show no notice. If you installed the extension from 0.9.0, download it once more to get this.
+- In Chrome's side panel, the ZumiBot button now starts a pick only in a tab it already has access to. The first click in a tab gives that access. **Alt+Shift+Z** picks at once, as before.
+- The Chrome side panel no longer has the button that opened a chat in the full app, because it did not work. Its footer now says **Paired with ZumiBot**; hover over it to see the server's address.
+
 ## v0.9.0 — 2026-12-25
 
 - Sections in Routines and Workflows: group your routines, and your workflows, under names of your own, as in the Agents sidebar. Press **New section** at the top of the list, then drag rows in or use a row's **⋯** menu. Collapse, rename, reorder or delete a section any time; deleting one keeps everything in it. Your arrangement is the same on every device.

@@ -1,5 +1,6 @@
 import type { LineageFile } from './lineage'
 import type { KeepWarmSettings } from './keepWarm'
+import type { UiPrefs } from './uiPrefs'
 import type { TurnEta } from './turnEta'
 import type { ChatConflict, ChatConflictMap } from './conflicts'
 export type { ChatConflict, ChatConflictMap }
@@ -606,6 +607,15 @@ export type ChatItem = (
       request: import('./vault').VaultApprovalRequest
       council?: CouncilStamp
     }
+  | {
+      type: 'tab-request'
+      id: string
+      ts: number
+      agent?: string
+      turn?: string
+      request: import('./webTab').TabRequest
+      council?: CouncilStamp
+    }
   // An agent's ask to see the user's screen, waiting for Share or Deny (see screen.ts); the frame itself is never stored in the item.
   | {
       type: 'screen-request'
@@ -737,6 +747,7 @@ export interface AppSettings {
   welcomeBack: boolean // after hours away, one card of what every agent did (welcome-back.md)
   aiTitles: boolean // name a new chat with Haiku after its first reply (chatTitleService.ts); Rename with AI works either way
   keepWarm: KeepWarmSettings // hours a big idle context's prompt cache is kept alive (keepWarm.ts)
+  uiPrefs?: Partial<UiPrefs> // snow, undo send, time left: only those the user has set (uiPrefs.ts)
   timeZone?: string // the user's IANA zone, as the page last reported it (setTimeZone)
   worktreeFolders: string[] // top folders of the repos where "Isolate in worktree" is on; keyed by top folder so a subfolder pick reads the same setting
 }
@@ -850,6 +861,16 @@ export interface ZumiBotApi {
   grokInfo(): Promise<import('./engine').GrokInfo>
   /** Deny or Stop on a screen look's card; false = nothing was waiting. A shared frame goes up over HTTP, not here. */
   screenAnswer(chatId: string, requestId: string, kind: 'deny' | 'stop'): Promise<boolean>
+  /** Allow or Deny on the card of a tab's use; false = nothing was waiting. */
+  tabAnswer(chatId: string, requestId: string, allow: boolean): Promise<boolean>
+  /** Between the server and the extension around the side panel's page, which only passes it on. No other page may call it. */
+  webTab: {
+    result(id: string, result: import('./webTab').TabResult): Promise<boolean>
+    ended(key: string, code: 'stopped' | 'closed' | 'moved'): Promise<void>
+    onBegin(cb: (e: { key: string; agent: string }) => void): () => void
+    onCommand(cb: (e: { key: string; id: string; command: import('./webTab').TabCommand }) => void): () => void
+    onEnd(cb: (e: { key: string }) => void): () => void
+  }
   /** Send (a value) or Cancel (null) on a terminal input card; false = nothing was waiting. The value is never stored. */
   inputAnswer(chatId: string, requestId: string, value: string | null): Promise<boolean>
   browsers: import('./browser').BrowserApi
@@ -904,7 +925,8 @@ export interface ZumiBotApi {
       messageId?: string,
       command?: CommandPick,
       steer?: true, // the composer's Enter: into the running reply where it can go, else queued as without it
-      picks?: { id: string; role: PickRole }[] // chips of the Browser panel's picked elements; messageId is then required
+      picks?: { id: string; role: PickRole }[], // chips of the Browser panel's picked elements; messageId is then required
+      tab?: import('./webTab').TabOffer // the side panel's open tab; messageId is then required
     ): Promise<SendResult>
     sendTask(chatId: string, taskId: string): Promise<SendResult>
     dropTask(chatId: string, taskId: string): Promise<void>
@@ -1007,6 +1029,9 @@ export interface ZumiBotApi {
     getSuggestedReplies(): Promise<boolean>
     setSuggestedReplies(on: boolean): Promise<boolean> // every tab hears it (onSuggestedRepliesChanged)
     onSuggestedRepliesChanged(cb: (on: boolean) => void): () => void
+    getUiPrefs(): Promise<Partial<UiPrefs>> // only the switches the user has set; the others are on
+    setUiPrefs(patch: Partial<UiPrefs>): Promise<Partial<UiPrefs>> // every page hears it (onUiPrefsChanged)
+    onUiPrefsChanged(cb: (prefs: Partial<UiPrefs>) => void): () => void
     getKeepWarm(): Promise<KeepWarmSettings>
     setKeepWarm(v: KeepWarmSettings): Promise<KeepWarmSettings> // applies to the next ping each context is due
     setTimeZone(tz: string): Promise<void> // the page's zone, sent on every connect; a bad or unchanged one is ignored

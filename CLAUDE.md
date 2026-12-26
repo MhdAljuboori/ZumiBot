@@ -130,7 +130,7 @@ Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Front
 - [Terminal input](docs/architecture/terminal-input.md): `core/terminalInput/`, `InputRequest*`
 - [Terminals](docs/architecture/terminals.md): `core/terminals/`, `Terminal*.tsx`, `useTerminals.ts`
 - [Browser audit tools](docs/architecture/browser.md): `core/browser/`
-- [Chrome extension](docs/architecture/chrome-extension.md): `core/webpick/`, `src/extension/`
+- [Chrome extension](docs/architecture/chrome-extension.md): `core/web{pick,tab}/`, `src/extension/`
 - [Browser recording](docs/architecture/browser-recording.md): `recordingSession.ts`, `browserStep.ts`
 - [Vault](docs/architecture/vault.md): `core/vault/`, `shared/src/vault.ts`, `deploy/vaultSync.mjs`, `VaultSettings.tsx`
 - [Channels](docs/architecture/channels.md): `core/channels/`

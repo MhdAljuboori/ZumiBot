@@ -40,6 +40,7 @@ const PUSHED = [
   'peers',
   'askIpc',
   'screens',
+  'webTab',
   'inputs',
   'automationIpc',
   'embeds',

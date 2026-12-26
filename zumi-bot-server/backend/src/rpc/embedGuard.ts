@@ -93,6 +93,7 @@ export const CHAT_ARG: Readonly<Record<string, ChatArg>> = Object.freeze(
       'btw:stop',
       'btw:again',
       'screen:answer',
+      'tab:answer',
       'input:answer',
       'vault:answer',
       'dispatch:list',

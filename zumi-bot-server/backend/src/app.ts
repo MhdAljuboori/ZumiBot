@@ -139,6 +139,7 @@ import type { TeleportOwner } from './core/teleport/owner'
 import type { TeleportService } from './core/teleport/teleportService'
 import type { PeerStore } from './core/peers/peerStore'
 import { wireScreen } from './wiring/screen'
+import { wireWebTab } from './wiring/webTab'
 import { wireTerminalInput } from './wiring/terminalInput'
 import { wireAutomationIpc } from './wiring/automations'
 import { wireAppEvents } from './wiring/events'
@@ -609,6 +610,7 @@ export async function startServer(
       peers: () => ({ store: wiredPeers.peers, client: wiredPeers.client })
     })
     const { screens } = await wireScreen(ctx)
+    const { tabs } = await wireWebTab(ctx, { send: (id, e) => panelHub?.sendTo(id, e) ?? false, secrets: () => vault.secrets() })
     const { inputs } = await wireTerminalInput(ctx)
     const { automationIpc, setAutomations } = await wireAutomationIpc(ctx)
     const { sidebarChanged, sectionsChanged, voiceChanged, approvalsChanged } = wireAppEvents(ctx, { vault })
@@ -808,6 +810,7 @@ export async function startServer(
       askRoster: askRosterOf,
       askEnd: (turn) => asks.endTurn(turn),
       screenTurns: screens.turns,
+      tabTurns: tabs.turns,
       screenStopChat: (chatId) => screens.requests.stopChat(chatId),
       ...(inputs ? { inputTurns: inputs.turns, inputStopChat: (chatId: string) => inputs.requests.stopChat(chatId) } : {}),
       automationTurns: { create: (owner, o) => automationIpc.createAutomationTurn(owner, o) },
@@ -864,6 +867,8 @@ export async function startServer(
         // Read before chatIdle settles them: a routine run's turn follows its own limit policy, and a workflow step waits
         // out its limit itself, so the chat's own wait must leave both alone (else two continues go in).
         const owned = new Set([...runner.messagesOf(id), ...workflowRunner.messagesOf(id)])
+        // Before the queue moves on: only the tabs of the replies that just ended go.
+        tabs.offers.idle(id)
         tasks.idle(id)
         runner.chatIdle(id)
         workflowRunner.chatIdle(id)
@@ -1364,6 +1369,7 @@ export async function startServer(
       listSections,
       sidebarChanged,
       suggestedRepliesChanged: (on) => ctx.broadcast({ event: 'app:suggestedReplies', payload: { on } }),
+      uiPrefsChanged: (payload) => ctx.broadcast({ event: 'app:uiPrefs', payload }),
       chatTitles,
       approvals,
       approvalsChanged,
@@ -1537,6 +1543,7 @@ export async function startServer(
       diagnostics,
       vaultApprovals,
       screenRequests: screens.requests,
+      tabRequests: tabs.requests,
       ...(inputs ? { inputRequests: inputs.requests } : {}),
       checkMail: (t) => checkMailbox({ connect: connectImap, account: mailAccount }, t),
       extensions,
@@ -1602,7 +1609,16 @@ export async function startServer(
       connHandlers: guardEmbedConn(notifyHandlers, isEmbed),
       chat: (id) => chats.get(id),
       lastFolders: async () => (await settings.get()).lastFolderByAgent,
-      onDisconnect: (id) => presence.drop(id)
+      onDisconnect: (id) => {
+        presence.drop(id)
+        tabs.dropConnection(id)
+      },
+      tabs: {
+        offer: (chatId, messageId, tab) => tabs.offers.offer(chatId, messageId, tab),
+        drop: (chatId, messageId) => tabs.offers.drop(chatId, messageId),
+        result: (conn, id, result) => tabs.requests.result(conn, id, result),
+        ended: (conn, key, code) => tabs.requests.ended(conn, key, code)
+      }
     })
     // One stop sequence for close() and for a start that fails from here on, so both stop the same things in the same order.
     // Run once: unwind's call after close() waits on the same promise instead of stopping everything twice.

@@ -92,6 +92,7 @@ import { BrowserActionCard } from './BrowserActionCard'
 import { ItemBoundary } from './ErrorBoundary'
 import { VaultApprovalCard } from './VaultApprovalCard'
 import { ScreenRequestCard } from './ScreenRequestCard'
+import { TabRequestCard } from './TabRequestCard'
 import { InputRequestCard } from './InputRequestCard'
 import { ApprovalCard } from './ApprovalCard'
 import { AskCard, AskContext, type AskEnv } from './AskCard'
@@ -408,6 +409,8 @@ function AgentItemView({
       return <BrowserActionCard item={item} />
     case 'vault-approval':
       return <VaultApprovalCard item={item} />
+    case 'tab-request':
+      return <TabRequestCard item={item} />
     case 'screen-request':
       return <ScreenRequestCard item={item} />
     case 'input-request':
@@ -472,6 +475,7 @@ export function AgentGroup({
       (i.type === 'browser-action' && i.handoff.status === 'pending') ||
       (i.type === 'vault-approval' && i.request.status === 'pending') ||
       (i.type === 'screen-request' && i.request.status === 'pending') ||
+      (i.type === 'tab-request' && i.request.status === 'pending') ||
       (i.type === 'input-request' && i.request.status === 'pending') ||
       (i.type === 'peerReply' && i.state === 'pending')
   )
