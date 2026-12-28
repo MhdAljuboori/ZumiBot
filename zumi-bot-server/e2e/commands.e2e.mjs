@@ -11,7 +11,7 @@
 //   (+ data-agent-name), new-chat-members, new-chat-member-option (+ data-agent-name), new-chat-folder,
 //   new-chat-choose-folder, composer-input, send-button, command-menu, command-option (+ data-agent-name,
 //   data-command-name), command-agent, command-chip, full-prompt-toggle, full-prompt, chat-agent, user-message, edit-button,
-//   message-editor-input, mode-tab-routines, new-routine, routine-name, trigger-kind, target-kind-group, target-members,
+//   message-editor-input, mode-tab-routines, list-new, new-routine, routine-name, trigger-kind, target-kind-group, target-members,
 //   target-member-option (+ data-agent-name), target-folder, routine-prompt-input, prompt-command-hint, routine-save,
 //   routine-row, routine-run-now, run-row (+ data-status), run-open-chat, chat-model, chat-model-option (+ data-model), new-chat-run (+ data-tip), new-chat-effort, chat-mode,
 //   chat-effort, chat-mode-option and chat-effort-option (+ data-value), mode-tab-agents, agent-row.
@@ -273,6 +273,7 @@ async function main() {
   // 8. a routine for a new room (wk, rv): its prompt's "/" menu lists both members' commands, the pick is saved with it,
   //    and Run now sends rv's command, as the composer would
   await page.click(tid('mode-tab-routines'))
+  await page.click(tid('list-new'))
   await page.click(tid('new-routine'))
   await page.locator(tid('routine-name')).waitFor({ timeout: T })
   await page.fill(tid('routine-name'), 'Review routine')

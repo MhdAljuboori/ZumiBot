@@ -2,6 +2,9 @@ import type { WebSocket } from 'ws'
 import type { RpcEvent } from '@zumibot/shared/rpc'
 import type { ChatMeta } from '@zumibot/shared/types'
 import type { PickChip } from '@zumibot/shared/picks'
+import { isScratchFolder } from '@zumibot/shared/scratch'
+import { sidebarFolder } from '@zumibot/shared/worktree'
+import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { parseTabOffer, type TabOffer } from '@zumibot/shared/webTab'
 import { isEmbedChat } from '../core/embeds/embedChats'
 import { str } from './args'
@@ -123,15 +126,20 @@ export function panelHandlers(d: Pick<PanelHubDeps, 'handlers' | 'chat' | 'lastF
         }
       : fn
   }
-  // A path from a paired browser could point an agent at any folder: only one the owner chose for that agent, or a fresh one.
-  const known = async (cwd: unknown, agent?: string): Promise<boolean> => {
-    const folders = await d.lastFolders()
-    return agent === undefined ? Object.values(folders).includes(cwd as string) : Object.hasOwn(folders, agent) && folders[agent] === cwd
+  const { 'chats:create': create, 'app:gitFolder': gitFolder, 'chats:list': allChats } = out
+  const list = allChats && (async (): Promise<ChatMeta[]> => ((await allChats()) as ChatMeta[]).filter((c) => !isEmbedChat(c)))
+  // A path from a paired browser could point an agent at any folder: only one the owner's chats already used, or a fresh one.
+  const known = async (cwd: unknown): Promise<boolean> => {
+    if (typeof cwd !== 'string') return false
+    if (Object.values(await d.lastFolders()).includes(cwd)) return true
+    const chats = (await list?.()) ?? []
+    // Not a chat's own scratch folder, nor Zumi Bot's: that one holds the agents themselves.
+    return chats.some((c) => c.agentName !== ZUMI_BOT_NAME && !isScratchFolder(c.cwd) && sidebarFolder(c) === cwd)
   }
-  const { 'chats:create': create, 'app:gitFolder': gitFolder, 'chats:list': list } = out
   if (create)
     out['chats:create'] = async (agent, cwd) => {
-      if (cwd !== null && !(await known(cwd, str(agent, 'agentName')))) throw new Error(PANEL_TEXT.folder)
+      // Zumi Bot runs in its own folder whatever is sent.
+      if (cwd !== null && str(agent, 'agentName') !== ZUMI_BOT_NAME && !(await known(cwd))) throw new Error(PANEL_TEXT.folder)
       return create(agent, cwd)
     }
   if (gitFolder)
@@ -139,7 +147,7 @@ export function panelHandlers(d: Pick<PanelHubDeps, 'handlers' | 'chat' | 'lastF
       if (!(await known(cwd))) throw new Error(PANEL_TEXT.folder)
       return gitFolder(cwd)
     }
-  if (list) out['chats:list'] = async () => ((await list()) as ChatMeta[]).filter((c) => !isEmbedChat(c))
+  if (list) out['chats:list'] = list
   out['webpick:record'] = (chatId, element) => d.record(str(chatId, 'chatId'), element)
   out['webpick:discard'] = (chatId, ids) => d.discard(str(chatId, 'chatId'), ids)
   return out

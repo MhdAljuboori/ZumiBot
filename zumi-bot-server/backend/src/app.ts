@@ -612,7 +612,11 @@ export async function startServer(
       peers: () => ({ store: wiredPeers.peers, client: wiredPeers.client })
     })
     const { screens } = await wireScreen(ctx)
-    const { tabs } = await wireWebTab(ctx, { send: (id, e) => panelHub?.sendTo(id, e) ?? false, secrets: () => vault.secrets() })
+    const { tabs } = await wireWebTab(ctx, {
+      send: (id, e) => panelHub?.sendTo(id, e) ?? false,
+      secrets: () => vault.secrets(),
+      privatePaths: [keyDir, guardPaths.vaultFile, auditDir]
+    })
     const { inputs } = await wireTerminalInput(ctx)
     const { automationIpc, setAutomations } = await wireAutomationIpc(ctx)
     const { sidebarChanged, sectionsChanged, voiceChanged, approvalsChanged } = wireAppEvents(ctx, { vault })
@@ -1349,7 +1353,7 @@ export async function startServer(
       // The code only: the path is the user's, and an error message can carry it.
       log: (msg, err) => console.error(`${msg}: ${(err as NodeJS.ErrnoException | undefined)?.code ?? 'error'}`)
     }
-    const webPick = wireWebPick(ctx, { chats, picks, secrets: () => vault.secrets() })
+    const webPick = wireWebPick(ctx, { chats, picks, files: tabs.files, secrets: () => vault.secrets() })
     const handlers = createHandlers({
       webPick: { store: webPick.store, origin: () => config.origin },
       embeds: wiredEmbeds.admin,

@@ -77,6 +77,15 @@ it('shares one concurrent open and keeps last windows per agent', async () => {
   expect(children[0].received.at(-1)).toMatchObject({ last: 7 })
 })
 
+it('remembers the window of a click that needed no pointer, without opening a share', async () => {
+  const a = agent()
+  expect(await a.request({ op: 'focus', window: 9 }, signal())).toEqual({ ok: true })
+  expect(children).toHaveLength(0)
+  await a.prepare(signal())
+  await a.request({ op: 'type', text: 'hello' }, signal())
+  expect(children[0].received.at(-1)).toMatchObject({ op: 'type', last: 9 })
+})
+
 it('matches replies by id', async () => {
   const a = agent()
   await a.prepare(signal())

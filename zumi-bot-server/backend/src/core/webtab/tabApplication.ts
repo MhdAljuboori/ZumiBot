@@ -3,6 +3,7 @@ import type { RpcEvent } from '@zumibot/shared/rpc'
 import type { TabRequest } from '@zumibot/shared/webTab'
 import { loadScreenConfig } from '../screen/config'
 import { serveTabIpc, type TabIpcTurn } from './tabIpc'
+import { TabFiles } from './tabFiles'
 import { TabOffers } from './tabOffers'
 import { tabSystem } from './tabPrompt'
 import { TabRequests, type TabOwner } from './tabRequests'
@@ -17,11 +18,17 @@ export interface TabTurns {
 }
 
 /** The open tab (docs/architecture/chrome-extension.md): the tabs sent with messages, the cards, and the IPC the bridges call. */
-export async function createTabApplication(d: { send(connId: string, event: RpcEvent): boolean; secrets(): TabSecrets; waitMs?: number }) {
+export async function createTabApplication(d: {
+  send(connId: string, event: RpcEvent): boolean
+  secrets(): TabSecrets
+  privatePaths: string[]
+  waitMs?: number
+}) {
   // How long a card waits for a click is one setting for every card of this kind.
   const waitMs = d.waitMs ?? loadScreenConfig(process.env).waitMs
   const offers = new TabOffers()
-  const requests = new TabRequests({ waitMs, now: () => Date.now(), newId: () => randomUUID(), send: d.send })
+  const files = new TabFiles(d.privatePaths)
+  const requests = new TabRequests({ files, waitMs, now: () => Date.now(), newId: () => randomUUID(), send: d.send })
   const ipc = await serveTabIpc({ waitMs })
   const turns: TabTurns = {
     create(owner, onCard) {
@@ -47,6 +54,7 @@ export async function createTabApplication(d: { send(connId: string, event: RpcE
   return {
     offers,
     requests,
+    files,
     turns,
     dropConnection(connId: string): void {
       offers.dropConnection(connId)

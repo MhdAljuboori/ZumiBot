@@ -1,12 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { displayName } from '@zumibot/shared/agentName'
+import { NO_FOLDER_LABEL } from '@zumibot/shared/scratch'
 import { isUnread } from '@zumibot/shared/unread'
 import { isGroup, type AgentSummary, type ChatMeta } from '@zumibot/shared/types'
 import { memberAgents, workingMembers } from '../state/groupChat'
-import { panelChats } from '../state/panel'
-import { chatTitle } from '../state/sidebarTree'
+import { panelChats, panelFolders } from '../state/panel'
+import { chatTitle, folderName } from '../state/sidebarTree'
 import type { PanelShell } from '../usePanelShell'
 import { BotIcon } from './BotIcon'
+import { FolderIcon } from './FolderIcon'
 import { MemberStack } from './MemberStack'
 import { MenuIcon } from './MenuIcon'
 import { UiPrefSwitch } from './UiPrefSwitch'
@@ -132,7 +134,9 @@ export function PanelHome({
   waitingOn,
   shell,
   onOpen,
-  onNew
+  lastFolder,
+  onNew,
+  onError
 }: {
   chats: ChatMeta[]
   agents: AgentSummary[]
@@ -141,15 +145,96 @@ export function PanelHome({
   waitingOn: (chatId: string) => boolean
   shell: PanelShell
   onOpen: (chatId: string) => void
-  onNew: (agentName: string) => void
+  /** The folder this agent last worked in; the built-in agent's is its own. */
+  lastFolder: (agentName: string) => Promise<string | null>
+  /** `cwd` null: a fresh folder. */
+  onNew: (agentName: string, cwd: string | null) => void
+  onError: (e: unknown) => void
 }) {
   const [query, setQuery] = useState('')
   const [choosing, setChoosing] = useState(false)
+  // The agent picked for a new chat, while its folder is chosen.
+  const [starting, setStarting] = useState<{ agent: AgentSummary; last: string | null } | null>(null)
+  // Counts the steps, so an answer that comes after the user moved on opens nothing.
+  const step = useRef(0)
   const rows = useMemo(() => panelChats(chats, agents, query), [chats, agents, query])
   const q = query.trim().toLowerCase()
   const starters = agents.filter(
     (a) => a.error === null && (q === '' || displayName(a.name).toLowerCase().includes(q) || a.name.includes(q))
   )
+  const go = (toAgents: boolean): void => {
+    step.current++
+    setStarting(null)
+    setChoosing(toAgents)
+    setQuery('')
+  }
+  const pickAgent = async (agent: AgentSummary): Promise<void> => {
+    const mine = ++step.current
+    try {
+      const last = await lastFolder(agent.name)
+      if (mine !== step.current) return
+      // Nothing to choose: the built-in agent's folder is fixed, and with none used yet there is only a fresh one.
+      if (agent.builtIn || panelFolders(chats, agents, last, '').length === 0) return onNew(agent.name, last)
+      setQuery('')
+      setStarting({ agent, last })
+    } catch (e) {
+      onError(e)
+    }
+  }
+  if (starting) {
+    const { agent, last } = starting
+    const folders = panelFolders(chats, agents, last, query)
+    return (
+      <div className="panel-home" data-testid="panel-folders">
+        <div className="panel-tools">
+          <input
+            type="search"
+            value={query}
+            placeholder="Search folders"
+            aria-label="Search folders"
+            data-testid="panel-search"
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <button type="button" className="btn" data-testid="panel-folder-back" onClick={() => go(true)}>
+            Back
+          </button>
+        </div>
+        <p className="panel-step">Choose a folder for {displayName(agent.name)}</p>
+        <ul className="panel-list">
+          {folders.map((cwd) => (
+            <li key={cwd}>
+              <button
+                type="button"
+                className="panel-row"
+                data-testid="panel-folder"
+                data-cwd={cwd}
+                data-tip={cwd}
+                onClick={() => onNew(agent.name, cwd)}
+              >
+                <FolderIcon />
+                <span className="panel-row-text">
+                  <span className="panel-row-title">{folderName(cwd)}</span>
+                  <span className="panel-row-sub panel-row-path">{cwd === last ? `Last used · ${cwd}` : cwd}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+          {q === '' && (
+            <li>
+              <button type="button" className="panel-row" data-testid="panel-folder-fresh" onClick={() => onNew(agent.name, null)}>
+                <FolderIcon />
+                <span className="panel-row-text">
+                  <span className="panel-row-title">{NO_FOLDER_LABEL}</span>
+                  <span className="panel-row-sub">A new, empty folder of its own</span>
+                </span>
+              </button>
+            </li>
+          )}
+        </ul>
+        {q !== '' && folders.length === 0 && <p className="panel-empty">No folder found. To use a new one, start the chat in ZumiBot.</p>}
+      </div>
+    )
+  }
   return (
     <div className="panel-home" data-testid="panel-home">
       {shell.waiting.length > 0 && (
@@ -174,16 +259,7 @@ export function PanelHome({
           data-testid="panel-search"
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button
-          type="button"
-          className="btn"
-          data-testid="panel-new"
-          aria-expanded={choosing}
-          onClick={() => {
-            setChoosing(!choosing)
-            setQuery('')
-          }}
-        >
+        <button type="button" className="btn" data-testid="panel-new" aria-expanded={choosing} onClick={() => go(!choosing)}>
           {choosing ? 'Cancel' : 'New chat'}
         </button>
       </div>
@@ -191,7 +267,7 @@ export function PanelHome({
         {choosing
           ? starters.map((a) => (
               <li key={a.name}>
-                <button type="button" className="panel-row" data-testid="panel-agent" data-agent={a.name} onClick={() => onNew(a.name)}>
+                <button type="button" className="panel-row" data-testid="panel-agent" data-agent={a.name} onClick={() => void pickAgent(a)}>
                   <BotIcon icon={a.icon} color={a.color} builtIn={a.builtIn} working={false} size={24} />
                   <span className="panel-row-text">{displayName(a.name)}</span>
                 </button>

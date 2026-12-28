@@ -37,6 +37,7 @@ try {
   await rpcPage.goto(`${h.origin}/favicon.png`)
   await page.bringToFront()
   await field('mode-tab-workflows').click()
+  await field('list-new').click()
   await field('new-workflow').click()
   await field('wf-node').click()
   await pickOption(field('wf-trigger-kind'), 'webhook')
@@ -80,6 +81,7 @@ try {
   assert.equal((await rpc('workflows:webhook', id)).secret, secret)
   console.log('PASS: webhook controls and test calls before save; rotation, filters, and URL preserved on save')
 
+  await field('list-new').click()
   await field('new-workflow').click()
   await field('wf-node').click()
   await pickOption(field('wf-trigger-kind'), 'webhook')
@@ -127,6 +129,7 @@ try {
   }
   await page.reload()
   await field('mode-tab-workflows').click()
+  await field('list-new').click()
   await field('new-workflow').click()
   await field('wf-node').click()
   await field('wf-save').click()
@@ -149,6 +152,7 @@ try {
   console.log('PASS: switching to webhook during the first save uses the saved workflow URL and removes the unused reservation')
 
   heldSave = heldDraft = undefined
+  await field('list-new').click()
   await field('new-workflow').click()
   await page
     .getByRole('dialog')

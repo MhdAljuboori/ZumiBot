@@ -58,12 +58,16 @@ export class DesktopObservations {
     structured: Record<string, unknown> | null,
     withElements: boolean | 'keep'
   ): DesktopStamp {
+    const window = typeof structured?.window_id === 'number' ? structured.window_id : undefined
     const elements =
       withElements === 'keep'
         ? new Map(this.observation?.elements ?? [])
         : new Map(
             withElements
-              ? elementsOf(structured).map((e) => [e.id, { cuaToken: e.token, frame: e.frame, actionable: e.actions.length > 0 }] as const)
+              ? elementsOf(structured).map(
+                  (e) =>
+                    [e.id, { cuaToken: e.token, frame: e.frame, actionable: e.actions.length > 0, action: e.actions[0], window }] as const
+                )
               : []
           )
     this.observation = { id, generation, epoch, elements }
@@ -101,13 +105,13 @@ export class DesktopObservations {
     else if (command.op === 'launch') this.addWindows(last.structuredContent)
   }
 
-  context(desktop: { width: number; height: number }, host?: { scale: number }): PlanContext {
+  context(desktop: { width: number; height: number }, host?: { scale: number; background?: boolean }): PlanContext {
     return {
       desktop,
       windows: this.windows,
       apps: this.apps,
       elements: this.observation?.elements ?? new Map(),
-      ...(host ? { surface: 'host' as const, scale: host.scale } : {})
+      ...(host ? { surface: 'host' as const, ...host } : {})
     }
   }
 }

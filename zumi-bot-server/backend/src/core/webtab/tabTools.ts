@@ -1,5 +1,7 @@
 import {
+  TAB_OPEN_MAX,
   TAB_STEPS_MAX,
+  TAB_UPLOAD_FILES,
   parseTabCommand,
   tabFailureText,
   type TabCommand,
@@ -29,6 +31,12 @@ const definitions: [TabCommand['op'], string, Record<string, unknown>, string[]]
     ['ref', 'text']
   ],
   ['select', 'Choose options of a select (combobox) by option value or label. Returns the page.', { ref, values }, ['ref', 'values']],
+  [
+    'upload',
+    'Put files into a file field: a reference with the role "file", also when the page hides it. Give absolute paths on this computer. The user is asked each time. Returns the page.',
+    { ref, paths: { type: 'array', minItems: 1, maxItems: TAB_UPLOAD_FILES, items: str(4096) } },
+    ['ref', 'paths']
+  ],
   ['scroll', 'Scroll the page down (positive) or up. Returns the page.', { deltaY }, ['deltaY']],
   ['back', 'Go back one page. Returns the page.', {}, []],
   ['wait', 'Wait up to ms milliseconds, or until the page shows text. Returns the page.', { text: str(1024), ms }, ['ms']],
@@ -49,6 +57,18 @@ const definitions: [TabCommand['op'], string, Record<string, unknown>, string[]]
       }
     },
     ['steps']
+  ],
+  [
+    'open',
+    "Open a new tab in the user's Chrome, at an https address (url) or where a link of the page leads (ref): give one of them. The user is asked to allow each new site. The other tools then act in the new tab. Returns its page.",
+    { url: str(8192), ref },
+    []
+  ],
+  [
+    'use',
+    'Go back to another tab of this reply, by its number: 1 is the tab the message came with, tab_open gives the others. Returns its page.',
+    { tab: { type: 'integer', minimum: 1, maximum: TAB_OPEN_MAX + 1 } },
+    ['tab']
   ]
 ]
 // The tools name no chat and no tab: the server binds both from the capability token.
@@ -125,9 +145,12 @@ const DID: Record<TabDone['op'], string> = {
   click: 'Clicked',
   type: 'Typed in',
   select: 'Chose an option in',
+  upload: 'Attached',
   scroll: 'Scrolled the page.',
   back: 'Went back.',
-  wait: 'Waited.'
+  wait: 'Waited.',
+  open: 'Opened',
+  use: 'Went to'
 }
 export function tabAnswer(command: TabCommand, result: TabResult, secrets: TabSecrets): TabAnswer {
   // Fails closed: a page that could not be checked is not handed over.
@@ -139,7 +162,10 @@ export function tabAnswer(command: TabCommand, result: TabResult, secrets: TabSe
     })
     if (result.navigated) lines.push('A new page opened.')
     if (!result.ok) lines.push(tabFailureText(result.code))
-    if (result.page) lines.push(pageText(result.page, secrets, command.op === 'observe' ? TEXT_MAX : TEXT_AFTER))
+    if (result.page)
+      lines.push(
+        pageText(result.page, secrets, command.op === 'observe' || command.op === 'open' || command.op === 'use' ? TEXT_MAX : TEXT_AFTER)
+      )
     else if (result.ok && command.op === 'observe') return { ok: false, text: tabFailureText('invalid') }
     else if (result.ok) lines.push('Observe again to see the page.')
     return { ok: result.ok, text: lines.join('\n') }
@@ -148,7 +174,8 @@ export function tabAnswer(command: TabCommand, result: TabResult, secrets: TabSe
   }
 }
 
-const ROW = /^(?:Clicked|Typed in|Chose an option in) (?:"[^"\n]{1,80}"|an element)\.$|^(?:Scrolled the page|Went back|Waited)\.$/
+const ROW =
+  /^(?:Clicked|Typed in|Chose an option in|Attached|Opened|Went to) (?:"[^"\n]{1,80}"|an element)\.$|^(?:Scrolled the page|Went back|Waited)\.$/
 /** What a tab call's row stores: what was done, also before a failure, and never the page's text. */
 export function tabRowResult(content: string, isError: boolean): string {
   const all = content.split('\n', TAB_STEPS_MAX + 1)

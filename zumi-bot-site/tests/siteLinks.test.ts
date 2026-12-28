@@ -66,4 +66,16 @@ describe('site links', () => {
     expect(csp).toContain(`script-src 'self' ${EMBED_SERVER};`)
     expect(csp).toContain(`connect-src ${EMBED_SERVER};`)
   })
+
+  // A pack zip is a download, not a page: Search Console lists it as "Crawled - currently not indexed"
+  // unless it says noindex. The pack's own page at /packs/<slug> stays indexed.
+  it('marks pack downloads noindex in vercel.json', () => {
+    const vercel = JSON.parse(readFileSync(join(siteDir, 'vercel.json'), 'utf8')) as {
+      headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>
+    }
+    const packRule = vercel.headers.find((h) => h.source === '/packs/:slug.zumipack')
+    expect(packRule?.headers.find((h) => h.key === 'X-Robots-Tag')?.value).toBe('noindex')
+    const noindexSources = vercel.headers.filter((rule) => rule.headers.some((h) => h.key === 'X-Robots-Tag')).map((rule) => rule.source)
+    expect(noindexSources).toEqual(['/packs/:slug.zumipack'])
+  })
 })

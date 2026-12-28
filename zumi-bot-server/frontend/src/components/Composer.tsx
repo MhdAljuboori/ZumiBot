@@ -64,6 +64,7 @@ import { spaceDictation } from '../state/voice'
 import { useDictation, useVoiceOn } from '../useDictation'
 import { DraftAttachments } from './Attachments'
 import { DraftPicks } from './PickChips'
+import { SelectionChip } from './SelectionChip'
 import { TabChip } from './TabChip'
 import { CommandMenu, WorkflowMenu } from './CommandMenu'
 import { DictationButton, DictationStrip } from './Dictation'
@@ -908,6 +909,7 @@ export function Composer({
           onLocal={onLocalPick}
         />
       )}
+      <SelectionChip />
       <TabChip />
       <DictationStrip d={dictation} />
       {notice !== null && (

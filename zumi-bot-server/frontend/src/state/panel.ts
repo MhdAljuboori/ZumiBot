@@ -1,6 +1,7 @@
 import { isArchived } from '@zumibot/shared/archive'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { listedChats } from './unread'
+import { recentFolders } from './newChat'
 import { titleMatches } from './sidebarTree'
 
 // What the side panel's list shows, apart from React (docs/architecture/chrome-extension.md).
@@ -21,6 +22,20 @@ export function panelChats(chats: readonly ChatMeta[], agents: readonly AgentSum
     )
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, SHOWN)
+}
+
+/**
+ * Where a new chat may start: the agent's last folder first, then every folder the chats used, most recent first. All of them,
+ * as the panel has no folder browser; the server takes no others (rpc/panelHub.ts).
+ */
+export function panelFolders(chats: readonly ChatMeta[], agents: readonly AgentSummary[], last: string | null, query: string): string[] {
+  const used = recentFolders(
+    agents,
+    chats.filter((c) => !c.embed),
+    Infinity
+  )
+  const q = query.trim().toLowerCase()
+  return [...new Set(last === null ? used : [last, ...used])].filter((f) => f.toLowerCase().includes(q))
 }
 
 const LAST = 'zumibot-panel-chat'

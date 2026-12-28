@@ -120,6 +120,23 @@ button.tab-chip:hover {
   color: var(--fg-muted);
   font-size: 12px;
 }
+.panel-row-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panel-row .folder-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--fg-muted);
+}
+.panel-step {
+  margin: 0;
+  padding: 0 14px 8px;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
 .panel-dot {
   flex: none;
   width: 8px;

@@ -407,6 +407,15 @@
 .vault-approval-frame,
 .vault-approval-outcome,
 .screen-request-reason,
+.tab-upload-files {
+  margin: 0 0 10px;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.tab-upload-files span {
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
 .screen-request-note,
 .screen-request-outcome,
 .input-request-note,

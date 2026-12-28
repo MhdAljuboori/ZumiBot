@@ -1,4 +1,4 @@
-import type { TabAct, TabFailure, TabObservation } from '@zumibot/shared/webTab'
+import type { TabAct, TabFailure, TabFile, TabObservation } from '@zumibot/shared/webTab'
 import {
   HIDDEN,
   PATH_CAP,
@@ -22,7 +22,13 @@ export interface TabPage {
   hide(): void
   observe(): TabObservation | { code: TabFailure }
   act(c: TabAct): Acted
+  /** Where a link leads. */
+  link(ref: string): { link: string } | { code: TabFailure }
   scroll(deltaY: number): Acted
+  canUpload(c: { ref: string; count: number }): Acted
+  /** A piece of a file, as base64: a script call carries only JSON. */
+  part(p: { file: number; first: boolean; data: string }): true
+  attach(c: { ref: string; files: Omit<TabFile, 'ticket'>[] }): Acted
   /** For how many ms nothing changed, whether anything did since the last act, and whether it shows new signs of loading. */
   quiet(): { ms: number; changed: boolean; busy: boolean }
   has(text: string): boolean
@@ -42,6 +48,8 @@ const WALK_MAX = 50_000
 const tagOf = (el: Element): string => el.tagName.toLowerCase()
 const typeOf = (el: Element): string => (el.getAttribute('type') ?? '').trim().toLowerCase()
 const isInput = (el: Element): el is HTMLInputElement => tagOf(el) === 'input'
+/** Pages often hide it behind a button of their own, and it works all the same. */
+const isFile = (el: Element): el is HTMLInputElement => isInput(el) && el.type === 'file'
 const isArea = (el: Element): el is HTMLTextAreaElement => tagOf(el) === 'textarea'
 const isSelect = (el: Element): el is HTMLSelectElement => tagOf(el) === 'select'
 const shadowOf = (el: Element): ShadowRoot | null => {
@@ -78,7 +86,7 @@ function labelText(label: Element): string {
 }
 
 function describe(el: Element): Described | null {
-  if (!isVisible(el)) return null
+  if (!isVisible(el) && !isFile(el)) return null
   const tag = tagOf(el),
     type = typeOf(el)
   const button = isInput(el) && ['submit', 'button', 'reset'].includes(type)
@@ -88,7 +96,7 @@ function describe(el: Element): Described | null {
     textarea: 'textbox',
     select: 'combobox',
     summary: 'button',
-    input: button ? 'button' : type === 'checkbox' || type === 'radio' ? type : 'textbox'
+    input: button ? 'button' : type === 'checkbox' || type === 'radio' || type === 'file' ? type : 'textbox'
   }
   const role = el.getAttribute('role') ?? byTag[tag] ?? (el.isContentEditable ? 'textbox' : tag)
   // Named for screen readers only: nothing to press, and its text is in the page's. A pointer that starts here says otherwise.
@@ -116,7 +124,10 @@ function describe(el: Element): Described | null {
     ''
   let text = ''
   if (secret) text = HIDDEN
-  else if (isSelect(el)) {
+  else if (isFile(el)) {
+    const chosen = Array.from(el.files ?? []).map((f) => f.name)
+    text = `${chosen.length ? `Chosen: ${chosen.join(', ')}` : 'No file chosen'}. Takes ${el.accept.trim() || 'any type'}${el.multiple ? ', several files' : ''}.`
+  } else if (isSelect(el)) {
     const options = Array.from(el.options)
     const chosen = options.filter((o) => o.selected).map((o) => o.label)
     text = `Chosen: ${chosen.join(', ')}. Options: ${options.map((o) => o.label).join(' | ')}`
@@ -271,7 +282,15 @@ const tellPage = (el: Element, type: 'input' | 'change', data?: string): void =>
   el.dispatchEvent(type === 'input' ? new InputEvent('input', { ...init, inputType: 'insertText', data }) : new Event('change', init))
 }
 
-function click(el: HTMLElement, at: { x: number; y: number }): void {
+const linkOf = (el: Element): HTMLAnchorElement | null => el.closest<HTMLAnchorElement>('a[href]')
+/** Chrome blocks a new tab that a script's click asks for, so such a link is not followed. */
+function opensTab(a: HTMLAnchorElement): boolean {
+  const target = (a.target || a.ownerDocument.querySelector<HTMLBaseElement>('base[target]')?.target || '').toLowerCase()
+  return target === '_blank' && /^https?:$/.test(a.protocol) && !a.hasAttribute('download')
+}
+
+/** False when it was a link to a new tab, which the page did not handle itself. */
+function click(el: HTMLElement, at: { x: number; y: number }): boolean {
   const init = { bubbles: true, cancelable: true, composed: true, clientX: at.x, clientY: at.y, button: 0, detail: 1 }
   const pointer = { ...init, pointerId: 1, isPrimary: true, pointerType: 'mouse' }
   el.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }))
@@ -279,7 +298,26 @@ function click(el: HTMLElement, at: { x: number; y: number }): void {
   if (el.dispatchEvent(new MouseEvent('mousedown', { ...init, buttons: 1 }))) el.focus({ preventScroll: true })
   el.dispatchEvent(new PointerEvent('pointerup', pointer))
   el.dispatchEvent(new MouseEvent('mouseup', init))
-  el.click()
+  const a = linkOf(el)
+  if (!a || !opensTab(a)) {
+    el.click()
+    return true
+  }
+  // Last in line, so a page that acts on the click by itself has said so.
+  const view = el.ownerDocument.defaultView ?? window
+  let followed = true
+  const last = (e: Event): void => {
+    if (e.defaultPrevented) return
+    e.preventDefault()
+    followed = false
+  }
+  view.addEventListener('click', last)
+  try {
+    el.click()
+  } finally {
+    view.removeEventListener('click', last)
+  }
+  return followed
 }
 
 /** False when this is no field for text, or the page's field refuses it. */
@@ -312,13 +350,71 @@ function select(el: HTMLElement, values: string[]): 'invalid' | 'disabled' | nul
   return null
 }
 
-function act(c: TabAct): Acted {
-  const el = refs.get(c.ref),
+let parts: BlobPart[][] = []
+/** The file field a reference stands for, or why nothing can go into it. */
+function fileField(ref: string, count: number): HTMLInputElement | { code: TabFailure } {
+  const el = refs.get(ref),
+    was = el && known.get(el)
+  if (!el || !was) return { code: 'stale' }
+  if (!el.isConnected) return { code: 'gone' }
+  const now = describe(el)
+  if (!now || !sameElement(was, { ...now, near: nearOf(el) })) return { code: 'stale' }
+  if (!isFile(el) || el.webkitdirectory || (count > 1 && !el.multiple)) return { code: 'notFileField' }
+  return el.matches(':disabled') ? { code: 'disabled' } : el
+}
+function canUpload(ref: string, count: number): Acted {
+  const el = fileField(ref, count)
+  return 'code' in el ? el : {}
+}
+function part(p: { file: number; first: boolean; data: string }): true {
+  if (p.file === 0 && p.first) parts = []
+  if (p.first) parts[p.file] = []
+  const raw = atob(p.data)
+  const bytes = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+  parts[p.file]!.push(bytes)
+  return true
+}
+function attach(ref: string, files: Omit<TabFile, 'ticket'>[]): Acted {
+  const got = parts
+  parts = []
+  const el = fileField(ref, files.length)
+  if ('code' in el) return el
+  const all = new DataTransfer()
+  for (const [i, f] of files.entries()) {
+    const file = new File(got[i] ?? [], f.name, { type: f.mime })
+    if (file.size !== f.size) return { code: 'fileLost' }
+    all.items.add(file)
+  }
+  mark()
+  el.files = all.files
+  tellPage(el, 'input')
+  tellPage(el, 'change')
+  return {}
+}
+
+/** The element a reference stands for, if it is still what the agent read. */
+function find(ref: string): { el: HTMLElement; now: Described } | { code: TabFailure } {
+  const el = refs.get(ref),
     was = el && known.get(el)
   if (!el || !was) return { code: 'stale' }
   if (!el.isConnected || !isVisible(el)) return { code: 'gone' }
   const now = describe(el)
   if (!now || !sameElement(was, { ...now, near: nearOf(el) })) return { code: 'stale' }
+  return { el, now }
+}
+
+function link(ref: string): { link: string } | { code: TabFailure } {
+  const found = find(ref)
+  if ('code' in found) return found
+  const a = linkOf(found.el)
+  return a ? { link: a.href } : { code: 'invalid' }
+}
+
+function act(c: TabAct): Acted {
+  const found = find(c.ref)
+  if ('code' in found) return found
+  const { el, now } = found
   // Pressing a protected field is fine; its content is not ours.
   if (c.op !== 'click' && isProtected(el)) return { code: 'protected' }
   if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') return { code: 'disabled' }
@@ -327,8 +423,9 @@ function act(c: TabAct): Acted {
   const at = openPoint(el)
   if (!at) return { code: 'covered' }
   mark()
-  if (c.op === 'click') click(el, at)
-  else if (c.op === 'type') {
+  if (c.op === 'click') {
+    if (!click(el, at)) return { code: 'newtab' }
+  } else if (c.op === 'type') {
     if (!type(el, c.text)) return { code: 'invalid' }
   } else {
     const code = select(el, c.values)
@@ -413,7 +510,11 @@ const mine: TabPage = {
   // A page that rebuilt itself took the outline along: nothing is done without it.
   observe: () => (ready() ? observe() : { code: 'ended' }),
   act: (c) => (ready() ? act(c) : { code: 'ended' }),
+  link: (ref) => (ready() ? link(ref) : { code: 'ended' }),
   scroll: (deltaY) => (ready() ? scroll(deltaY) : { code: 'ended' }),
+  canUpload: (c) => (ready() ? canUpload(c.ref, c.count) : { code: 'ended' }),
+  part,
+  attach: (c) => (ready() ? attach(c.ref, c.files) : { code: 'ended' }),
   quiet: () => ({ ms: performance.now() - changedAt, changed, busy: loading().some((el) => !before.has(el)) }),
   has: (text) => reach().text.includes(text)
 }

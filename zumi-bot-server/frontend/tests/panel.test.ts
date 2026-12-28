@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { panelMessage, shellMessage } from '@zumibot/shared/webPanel'
-import { NOT_IN_PANEL, isNotInPanel, panelChats, panelError } from '../src/state/panel'
+import { NOT_IN_PANEL, isNotInPanel, panelChats, panelError, panelFolders } from '../src/state/panel'
 
 const agents = [{ name: 'web-dev' }] as AgentSummary[]
 const chat = (id: string, o: Partial<ChatMeta> = {}) => ({ id, agentName: 'web-dev', title: `Chat ${id}`, updatedAt: 1, ...o }) as ChatMeta
@@ -28,6 +28,26 @@ describe('the panel’s list', () => {
     expect((e as Error).message).toBe(NOT_IN_PANEL)
     expect(isNotInPanel(e)).toBe(true)
     expect(panelError('x')).toBe('x')
+  })
+})
+
+describe('the folders a new chat may start in', () => {
+  const list = [
+    chat('a', { cwd: '/work/shop', updatedAt: 1 }),
+    chat('b', { cwd: '/work/api', updatedAt: 3 }),
+    chat('c', { cwd: '/work/site', updatedAt: 2 }),
+    chat('site', { cwd: '/visitors', updatedAt: 9, embed: {} as never })
+  ]
+  it('puts the agent’s last one first, then the most recent, without website visitors’', () => {
+    expect(panelFolders(list, agents, '/work/shop', '')).toEqual(['/work/shop', '/work/api', '/work/site'])
+    expect(panelFolders(list, agents, null, '')).toEqual(['/work/api', '/work/site', '/work/shop'])
+  })
+  it('lists every one, since there is no other way to reach it', () => {
+    const many = Array.from({ length: 30 }, (_, i) => chat(`c${i}`, { cwd: `/p/${i}` }))
+    expect(panelFolders(many, agents, null, '')).toHaveLength(30)
+  })
+  it('searches the whole path', () => {
+    expect(panelFolders(list, agents, '/work/shop', ' WORK/s ')).toEqual(['/work/shop', '/work/site'])
   })
 })
 

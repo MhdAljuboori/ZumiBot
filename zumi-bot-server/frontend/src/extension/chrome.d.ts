@@ -16,6 +16,8 @@ declare namespace chrome {
     windowId: number
     url?: string
     active: boolean
+    /** The address it is on its way to, before it has one. */
+    pendingUrl?: string
     status?: 'unloaded' | 'loading' | 'complete'
   }
   interface StorageArea {
@@ -30,6 +32,7 @@ declare namespace chrome {
   const dom: { openOrClosedShadowRoot(el: Element): ShadowRoot | null } | undefined
   const permissions: {
     request(o: { origins: string[] }): Promise<boolean>
+    getAll(): Promise<{ origins?: string[] }>
     contains(o: { origins: string[] }): Promise<boolean>
     remove(o: { origins: string[] }): Promise<boolean>
   }
@@ -46,6 +49,7 @@ declare namespace chrome {
     connect(tabId: number, o: { name: string }): Port
     get(tabId: number): Promise<Tab>
     query(o: { active: true; windowId: number }): Promise<Tab[]>
+    create(o: { url: string; windowId: number; active: boolean }): Promise<Tab>
     goBack(tabId: number): Promise<void>
     onActivated: Event<(e: { tabId: number; windowId: number }) => void>
     onUpdated: Event<(tabId: number, change: { status?: string }, tab: Tab) => void>

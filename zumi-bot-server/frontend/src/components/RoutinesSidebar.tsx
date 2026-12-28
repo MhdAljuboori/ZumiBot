@@ -6,7 +6,7 @@ import { routineRows, type RoutineRow } from '../state/routinesList'
 import { listOrder } from '../state/listSections'
 import type { StoredLayout } from '../useSidebarLayout'
 import { HistoryButtons } from './HistoryButtons'
-import { NewSectionButton, SectionedList, useSections } from './SectionedList'
+import { NewMenuButton, SectionedList, useSections } from './SectionedList'
 import { Glyph } from './Sidebar'
 import { WatchFilterBar, useWatchFilter } from './WatchFilterBar'
 import { SidebarToggle } from './SidebarToggle'
@@ -115,17 +115,7 @@ export function RoutinesSidebar(p: Props) {
               {p.snapshot.routines.length}
             </span>
             <span className="grow" />
-            <button
-              type="button"
-              className="head-btn"
-              data-testid="new-routine"
-              aria-label="New routine"
-              data-tip="New routine"
-              onClick={p.onNew}
-            >
-              <Glyph name="plus" />
-            </button>
-            <NewSectionButton sections={sections} />
+            <NewMenuButton noun="routine" sections={sections} onNew={p.onNew} />
             <button
               type="button"
               className="head-btn"

@@ -7,7 +7,7 @@
 //  - the server and Chrome started here are stopped in `finally`; overall timeout 90 s.
 // SECTIONS_SHOTS=<dir> also saves screenshots there.
 //
-// DOM hooks relied on (data-testid): mode-tab-routines, mode-tab-workflows, routine-row, workflow-row, new-section, section-rename,
+// DOM hooks relied on (data-testid): mode-tab-routines, mode-tab-workflows, routine-row, workflow-row, list-new, new-section, section-rename,
 //   user-section, section-items, unassigned-items, section-toggle, section-approval-badge, section-menu-button, section-menu-delete,
 //   list-row-menu-button, list-row-menu, move-to-option, move-to-new-section, routine-search-button, routine-search-input.
 // Stored state read: <dataDir>/routine-sections.json, <dataDir>/workflow-sections.json, <dataDir>/routines.json.
@@ -72,6 +72,11 @@ const nameSection = async (page, name) => {
   await page.locator(tid('section-rename')).fill(name)
   await page.keyboard.press('Enter')
 }
+/** The column's title is whole: the header's buttons must leave it room. */
+const titleFits = async (page) => {
+  const t = await page.locator('.sidebar-title').evaluate((el) => ({ text: el.textContent, shown: el.clientWidth, needs: el.scrollWidth }))
+  assert(t.shown >= t.needs, `the title "${t.text}" is cut: ${t.shown}px of ${t.needs}px`)
+}
 const section = (page, name) => page.locator(`${tid('user-section')}[aria-label="${name}"]`)
 
 async function main() {
@@ -92,11 +97,14 @@ async function main() {
 
   await page.click(tid('mode-tab-routines'))
   await shows(page, { sections: [], rest: ['Alpha', 'Beta', 'Delta', 'Gamma'] }, 'the flat list by name')
+  await titleFits(page)
   const second = await h.newPage()
   await second.goto(`${h.origin}/routines`)
   await shows(second, { sections: [], rest: ['Alpha', 'Beta', 'Delta', 'Gamma'] }, 'the second tab')
   await page.bringToFront()
 
+  await page.click(tid('list-new'))
+  await shot(page, 'new-menu')
   await page.click(tid('new-section'))
   await nameSection(page, 'Morning')
   await shows(page, { sections: [['Morning']], rest: ['Alpha', 'Beta', 'Delta', 'Gamma'] }, 'an empty section')
@@ -178,6 +186,7 @@ async function main() {
 
   await page.click(tid('mode-tab-workflows'))
   await shows(page, { sections: [], rest: ['Release', 'Triage'] }, 'the workflows, with no section of the routines')
+  await titleFits(page)
   await openMenu(page, 'Triage')
   await page.click(tid('move-to-new-section'))
   await nameSection(page, 'Support')
@@ -192,6 +201,7 @@ async function main() {
   const list = page.locator(tid('workflows-sidebar'))
   if (!(await list.getAttribute('class')).includes('open')) await page.click(tid('tab-workflows'))
   await sleep(400)
+  await titleFits(page)
   await shot(page, 'phone')
 
   const bad = unexpectedErrors(h.errors, [])

@@ -44,7 +44,8 @@ export interface DesktopElement {
   frame: Rect
 }
 
-export type PlanElement = { cuaToken: string; frame: Rect; actionable?: boolean }
+/** `window` and `action` (the first accessibility action, the one cua fires) are for clicks without the pointer. */
+export type PlanElement = { cuaToken: string; frame: Rect; actionable?: boolean; window?: number; action?: string }
 /** What the manager knows when a command arrives; keeping it an input keeps the mapping pure. */
 export interface PlanContext {
   desktop: { width: number; height: number }
@@ -58,6 +59,8 @@ export interface PlanContext {
   /** "My computer": input goes to the agent's own pointer, and tool coordinates are screenshot pixels times `scale`. */
   surface?: DesktopSurface
   scale?: number
+  /** GNOME Wayland, where the pointer can be neither hidden nor put back: click elements without it when they allow it. */
+  background?: boolean
 }
 /** The pseudo tool a host plan uses for input; the host instance runs it on the agent's pointer, never on cua-driver. */
 export const POINTER_TOOL = 'zumibot_pointer'
@@ -73,6 +76,8 @@ export interface CuaCall {
   retry?: { onCode: string; args: Record<string, unknown> }
   /** The region in `args` is in this window size's units; `inCapture` moves it to the capture the call before took. */
   region?: { width: number; height: number }
+  /** Screen point of an action that uses no pointer, for the drawn cursor. */
+  point?: { x: number; y: number }
 }
 export type CuaPlan = { calls: CuaCall[] }
 export type PlanError = { error: { code: string; message: string } }
@@ -390,9 +395,10 @@ export function cuaPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | Pl
 }
 
 /**
- * "My computer": looking goes to cua-driver; every input goes to the agent's own pointer and keyboard (POINTER_TOOL), aimed
- * at the top window under the point, so the user's pointer and focus are never used. Agent coordinates are screenshot
- * pixels; cua's window bounds and element frames are screen pixels.
+ * "My computer": looking goes to cua-driver; input goes to the pointer and keyboard (POINTER_TOOL), aimed at the top window
+ * under the point. Only a plain click on an element with a click action goes to cua on Wayland (`background`): the app is
+ * told to press it, so the user's pointer and focus stay theirs. Agent coordinates are screenshot pixels; window bounds and
+ * element frames are screen pixels.
  */
 function hostPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | PlanError {
   const f = ctx.scale ?? 1
@@ -473,6 +479,11 @@ function hostPlan(command: DesktopCommand, ctx: PlanContext): CuaPlan | PlanErro
         const e = ctx.elements.get(command.element)
         if (!e) return STALE
         const c = centre(e.frame)
+        if (ctx.background && !Object.keys(options).length && CLICK_ACTIONS.has(e.action ?? '')) {
+          // Keys that follow go to the clicked window, as after a pointer click.
+          const keysTo = e.window === undefined ? [] : [pointer({ op: 'focus', window: e.window })]
+          return { calls: [{ tool: 'click', args: { element_token: e.cuaToken }, point: c }, ...keysTo] }
+        }
         return { calls: [pointer({ op: 'click', ...at(c.x, c.y), ...options })] }
       }
       if (!inside(command.x!, command.y!)) return outside()
@@ -539,6 +550,32 @@ export function inCapture({ args, region }: CuaCall, capture: CuaResult | undefi
   ] as const)
     out[key] = Math.min(round((args[key] as number) * f), limit)
   return out
+}
+
+/**
+ * Accessibility actions that do what a left click does (GTK, Qt and Chromium names). Not "activate", which presses Enter in
+ * a text field, nor Chromium's "doDefault", which may do nothing and still report success.
+ */
+const CLICK_ACTIONS: ReadonlySet<string> = new Set([
+  'click',
+  'press',
+  'check',
+  'uncheck',
+  'toggle',
+  'select',
+  'jump',
+  'open',
+  'clickAncestor'
+])
+
+/** False only when every step is known to work without the user's pointer and keyboard. */
+export function needsPointer(command: DesktopCommand, ctx: PlanContext): boolean {
+  const steps = command.op === 'batch' ? command.steps.map((step) => ({ ...step, stamp: command.stamp }) as DesktopCommand) : [command]
+  return steps.some((step) => {
+    if (step.op !== 'click') return true
+    const plan = hostPlan(step, ctx)
+    return 'error' in plan || plan.calls[0].tool === POINTER_TOOL
+  })
 }
 
 function elementClick({ cuaToken, actionable }: PlanElement): CuaCall {
@@ -641,6 +678,7 @@ const ERROR_TEXT: Readonly<Record<string, string>> = {
   invalid_action_target: 'That action does not work on this target',
   invalid_element_token: 'The element is stale; call desktop_window_state again',
   element_not_found: 'The element is stale; call desktop_window_state again',
+  window_scope_unproven: 'The element is gone or changed; get a new window state',
   invalid_arguments: 'The desktop refused those arguments',
   no_target: 'Click or focus the window first, then type',
   focus_lost: 'The window is no longer in front; take a new screenshot and click it again',
@@ -658,7 +696,8 @@ const SAFE_CODE = /^[a-z0-9_]{1,64}$/
 
 /** cua's own text and hints are never forwarded: only a known code gets a fixed sentence. */
 function failure(out: CuaResult): DesktopResult {
-  const raw = out.structuredContent?.code
+  const refusal = out.structuredContent?.refusal
+  const raw = out.structuredContent?.code ?? (isObject(refusal) ? refusal.code : undefined)
   const code = typeof raw === 'string' && SAFE_CODE.test(raw) ? raw : 'desktop_error'
   return { ok: false, code, message: Object.hasOwn(ERROR_TEXT, code) ? ERROR_TEXT[code] : 'The desktop could not do that' }
 }

@@ -89,8 +89,8 @@ export function ChromeSettings() {
     <div data-testid="settings-chrome">
       <p className="set-intro">
         Your agents beside any page: chat with them in Chrome’s side panel, and click an element to tell one “fix this” or “build one like
-        this”. Of the sites you visit, only elements you click are sent, with your message, after you have seen them. An agent can also use
-        the tab beside the panel, but only after you allow it for that message.
+        this”. Of the sites you visit, only elements you click and text you select are sent, with your message, after you have seen them. An
+        agent can also use the tab beside the panel and open new ones, but only after you allow it for that message.
       </p>
       {error !== null && (
         <p className="set-note bad" role="alert" data-testid="chrome-error">

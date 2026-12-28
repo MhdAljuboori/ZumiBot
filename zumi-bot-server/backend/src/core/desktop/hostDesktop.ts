@@ -34,6 +34,68 @@ reply = bus.call_sync(name, '/org/gnome/ScreenSaver', name, 'GetActive', None, N
 print('locked' if reply.unpack()[0] else 'unlocked')
 `
 
+const HELPER = `
+import sys
+from gi.repository import Gio
+name = 'org.cua.WinRects'
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+reply = bus.call_sync(name, '/org/cua/WinRects', name, sys.argv[1], None, None,
+                      Gio.DBusCallFlags.NO_AUTO_START, 1000, None)
+print(*reply.unpack())
+`
+
+/** Asks cua-driver's GNOME extension directly, for what cua-driver itself does not offer. */
+function askHelper(method: 'GetRects' | 'HideCursor', python: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(python, ['-I', '-c', HELPER, method], { env, signal, timeout: 3000 }, (error, stdout) => {
+      if (error) reject(new Error('GNOME helper unavailable'))
+      else resolve(stdout)
+    })
+  })
+}
+
+/** The visible frame, and the buffer around it that also holds the app's shadow; screen pixels. */
+export type WindowRect = { x: number; y: number; w: number; h: number; buffer_x: number; buffer_y: number }
+
+type Frame = { x: number; y: number; w: number; h: number }
+type RawElement = { role?: string; depth?: number; frame?: Frame }
+
+/**
+ * On Wayland an app does not know where its window is, and cua-driver reports a mix: GTK 3 and Chromium's own controls count
+ * from the window's buffer, GTK 4 and web pages from the screen. Each group moves by whichever puts more of it inside the
+ * window. Chromium also counts its shadow twice, which shows as a root frame that does not start at the buffer's corner.
+ */
+export function toScreenFrames<T extends RawElement>(elements: T[], rect: WindowRect): T[] {
+  const root = elements.find((e) => e.depth === 0 && e.role === 'frame')?.frame
+  const twice = root && root.w > rect.w ? { x: root.x, y: root.y } : { x: 0, y: 0 }
+  const inside = (f: Frame, dx: number, dy: number) =>
+    f.x + dx >= rect.x - 1 && f.y + dy >= rect.y - 1 && f.x + dx + f.w <= rect.x + rect.w + 1 && f.y + dy + f.h <= rect.y + rect.h + 1
+  const page = new Set<T>()
+  let document: number | undefined
+  for (const e of elements) {
+    const depth = e.depth ?? 0
+    if (document !== undefined && depth <= document) document = undefined
+    if (document !== undefined) page.add(e)
+    else if (e.role === 'document web') document = depth
+  }
+  const offset = (group: T[], tie: 'screen' | 'window') => {
+    const count = (dx: number, dy: number) => group.filter((e) => e.frame && inside(e.frame, dx - twice.x, dy - twice.y)).length
+    const lead = count(rect.buffer_x, rect.buffer_y) - count(0, 0)
+    const local = lead > 0 || (lead === 0 && tie === 'window')
+    return { x: (local ? rect.buffer_x : 0) - twice.x, y: (local ? rect.buffer_y : 0) - twice.y }
+  }
+  const inPage = offset([...page], 'screen')
+  const own = offset(
+    elements.filter((e) => !page.has(e)),
+    'window'
+  )
+  return elements.map((e) => {
+    if (!e.frame) return e
+    const by = page.has(e) ? inPage : own
+    return { ...e, frame: { ...e.frame, x: e.frame.x + by.x, y: e.frame.y + by.y } }
+  })
+}
+
 function screenLocked(python: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<boolean> {
   return new Promise((resolve, reject) => {
     execFile(python, ['-I', '-c', LOCK_CHECK], { env, signal, timeout: 3000 }, (error, stdout) => {
@@ -110,6 +172,7 @@ export function createHostAdapter(o: {
   readSession?: typeof readHostSession
   spawn?: typeof spawn
   screenLocked?: typeof screenLocked
+  askHelper?: typeof askHelper
 }): DesktopAdapter {
   const serverEnv = o.env ?? process.env
   const log = o.log ?? ((line: string) => console.error(line))
@@ -198,7 +261,11 @@ export function createHostAdapter(o: {
             screen = await readScreen(callSignal, config.commandMs)
           },
           ...(wayland
-            ? { prepareInput: async (s: AbortSignal) => inputResult(await p.prepare(s)), sharesEnded: () => p.sharesEnded?.() ?? 0 }
+            ? {
+                backgroundClicks: true,
+                prepareInput: async (s: AbortSignal) => inputResult(await p.prepare(s)),
+                sharesEnded: () => p.sharesEnded?.() ?? 0
+              }
             : {}),
           async call(tool, args, callSignal) {
             if (closed) throw new Error('Desktop unavailable')
@@ -212,12 +279,23 @@ export function createHostAdapter(o: {
               }
             }
             try {
-              return toResult(
+              const result = toResult(
                 await client.request({ method: 'tools/call', params: { name: tool, arguments: args } }, CallToolResultSchema, {
                   signal: callSignal,
                   timeout: config.commandMs + 5000
                 })
               )
+              if (!wayland) return result
+              const ask = (method: Parameters<typeof askHelper>[0]) =>
+                (o.askHelper ?? askHelper)(method, portalPython!, childEnv, callSignal)
+              // On GNOME cua-driver draws its own cursor for a click, whatever its settings say; the shell draws the agent's.
+              if (tool === 'click') await ask('HideCursor').catch(() => undefined)
+              const elements = result.structuredContent?.elements
+              if (tool !== 'get_window_state' || !Array.isArray(elements) || !elements.length) return result
+              const rects: (WindowRect & { id: number })[] = JSON.parse(await ask('GetRects'))
+              const rect = rects.find((r) => r.id === args.window_id)
+              if (!rect) throw new Error('Window is gone')
+              return { ...result, structuredContent: { ...result.structuredContent, elements: toScreenFrames(elements, rect) } }
             } catch {
               // The SDK's message may quote cua-driver; callers get a fixed text.
               throw new Error(closed ? 'Desktop unavailable' : 'Desktop command did not complete')

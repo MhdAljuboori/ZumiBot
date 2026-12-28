@@ -8,7 +8,7 @@
 // The permission steps use the fake claude's script file: a can_use_tool control_request, then #WAIT_RESPONSE.
 // Steps assert structure (rows, statuses, chips, stored files), never reply wording.
 //
-// DOM hooks relied on (data-testid): mode-tab-routines, mode-waiting, new-routine, routine-name, trigger-kind, target-agent,
+// DOM hooks relied on (data-testid): mode-tab-routines, mode-waiting, list-new, new-routine, routine-name, trigger-kind, target-agent,
 //   target-folder, routine-prompt-input (+ field-chip, data-path), field-menu, field-option (+ data-path), prompt-expand, routine-save,
 //   routine-run-now, routine-row, run-row (+ data-status), run-via, run-open-chat, webhook-url, webhook-secret-show,
 //   webhook-secret, webhook-check, webhook-field (+ data-path, .rt-insert), message-list, approval-card (+ data-status),
@@ -74,6 +74,7 @@ async function stop() {
 // ---------- UI helpers ----------
 const newRoutine = async (page) => {
   await page.click(tid('mode-tab-routines'))
+  await page.click(tid('list-new'))
   await page.click(tid('new-routine'))
   await page.locator(tid('routine-name')).waitFor({ timeout: T })
 }
@@ -812,6 +813,7 @@ async function main() {
   assert(target, 'no Daily digest chat with a session to target')
   // Step 9 left Daily digest switched to a schedule, unsaved: leave it as saved.
   await page.click(tid('mode-tab-routines'))
+  await page.click(tid('list-new'))
   await page.click(tid('new-routine'))
   await page.getByRole('button', { name: 'Discard', exact: true }).click()
   await page.locator(tid('routine-name')).waitFor({ timeout: T })

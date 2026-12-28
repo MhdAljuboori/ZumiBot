@@ -33,7 +33,7 @@ function pack() {
     name: 'zumibot-extension-pack',
     async closeBundle() {
       // An injected file must be one classic script, so each is built on its own.
-      for (const file of ['pick', 'tab'])
+      for (const file of ['pick', 'tab', 'select'])
         await build({
           configFile: false,
           root,

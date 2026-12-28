@@ -3,12 +3,16 @@ import { createLimiter } from '../auth/rateLimit'
 import { PanelAccess } from '../core/webpick/panelAccess'
 import { WebPickRecorder, type WebPickRecorderDeps } from '../core/webpick/webPickRecorder'
 import { WebPickStore } from '../core/webpick/webPickStore'
+import type { TabFiles } from '../core/webtab/tabFiles'
 import { createWebPickHandler } from '../http/webPick'
 import { createPanelHub, type PanelHub, type PanelHubDeps } from '../rpc/panelHub'
 import type { WiringContext } from './context'
 
 /** The user's own Chrome (docs/architecture/chrome-extension.md): the paired browsers, `/api/webpick/` and the side panel's hub. */
-export function wireWebPick(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broadcast' | 'now' | 'undo'>, needs: WebPickRecorderDeps) {
+export function wireWebPick(
+  ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broadcast' | 'now' | 'undo'>,
+  needs: WebPickRecorderDeps & { files: Pick<TabFiles, 'serve'> }
+) {
   const access = new PanelAccess(ctx.now)
   const recorder = new WebPickRecorder(needs)
   let hub: PanelHub | null = null
@@ -26,7 +30,13 @@ export function wireWebPick(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'bro
     }
   })
   ctx.undo.push('webPick', () => store.flush())
-  const handler = createWebPickHandler({ store, access, limiter: createLimiter({ now: Date.now }), webDir: ctx.config.webDir })
+  const handler = createWebPickHandler({
+    store,
+    access,
+    files: needs.files,
+    limiter: createLimiter({ now: Date.now }),
+    webDir: ctx.config.webDir
+  })
   return {
     store,
     access,

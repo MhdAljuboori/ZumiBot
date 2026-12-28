@@ -138,6 +138,12 @@ body {
   padding: 0 10px 0 18px;
   border-bottom: none;
 }
+/* The buttons sit closer than the head's other parts, which leaves a longer title its room. */
+@media (min-width: 800px) {
+  .sidebar-head > .head-btn + .head-btn {
+    margin-left: -4px;
+  }
+}
 /* A title, not a label: the section reads like a page heading. */
 .sidebar-title {
   font-size: 19px;

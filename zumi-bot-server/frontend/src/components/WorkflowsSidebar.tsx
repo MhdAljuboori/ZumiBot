@@ -8,7 +8,7 @@ import { runTag } from '../state/workflowTriggers'
 import { listOrder } from '../state/listSections'
 import type { StoredLayout } from '../useSidebarLayout'
 import { HistoryButtons } from './HistoryButtons'
-import { NewSectionButton, SectionedList, useSections } from './SectionedList'
+import { NewMenuButton, SectionedList, useSections } from './SectionedList'
 import { Glyph } from './Sidebar'
 import { TriggerKindIcon } from './WorkflowIcons'
 import { WatchFilterBar, useWatchFilter } from './WatchFilterBar'
@@ -64,17 +64,7 @@ export function WorkflowsSidebar(p: Props) {
           {p.snapshot.workflows.length}
         </span>
         <span className="grow" />
-        <button
-          type="button"
-          className="head-btn"
-          data-testid="new-workflow"
-          aria-label="New workflow"
-          data-tip="New workflow"
-          onClick={p.onNew}
-        >
-          <Glyph name="plus" />
-        </button>
-        <NewSectionButton sections={sections} />
+        <NewMenuButton noun="workflow" sections={sections} onNew={p.onNew} />
         <SidebarToggle />
         <button
           type="button"

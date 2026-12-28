@@ -1,8 +1,14 @@
 import { createContext, useContext } from 'react'
+import type { WebSelection } from '@zumibot/shared/webSelection'
 import { tabChip, type PanelTab } from '../state/webTab'
 
 /** Set only by the side panel's page. */
-export const PanelTabContext = createContext<{ tab: PanelTab; setOff(off: boolean): void } | null>(null)
+export const PanelTabContext = createContext<{
+  tab: PanelTab
+  setOff(off: boolean): void
+  selection: WebSelection | null
+  dropSelection(): void
+} | null>(null)
 
 /** Whether the next message lets its agent ask to use the open tab. */
 export function TabChip() {

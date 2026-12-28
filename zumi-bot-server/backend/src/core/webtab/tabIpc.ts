@@ -2,7 +2,7 @@ import { createServer, type Socket } from 'node:net'
 import { randomBytes } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import { TAB_RESULT_MS, TAB_SERVER, parseTabCommand, tabFailureText, type TabCommand } from '@zumibot/shared/webTab'
+import { TAB_RESULT_MS, TAB_SERVER, TAB_UPLOAD_MS, parseTabCommand, tabFailureText, type TabCommand } from '@zumibot/shared/webTab'
 import { claudeMcpConfig, type McpServerSpec } from '../ipc/mcpSpec'
 import { ipcEndpoint, secureEndpoint } from '../ipc/ipcEndpoint'
 import { exact, LineIpcClient, pendingLimit, readLines, requestLimit, send } from '../ipc/lineIpc'
@@ -154,7 +154,8 @@ export async function serveTabIpc(options: {
         fixedEnv: runtime.electronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {},
         // Without it the CLI hides the tools behind a search, which costs the turn a whole model call.
         alwaysLoad: true,
-        timeoutMs: options.waitMs + TAB_RESULT_MS + 10_000
+        // The longest call is an upload as the first one: both cards, a look at the field, then the files.
+        timeoutMs: 2 * options.waitMs + TAB_RESULT_MS + TAB_UPLOAD_MS + 10_000
       }
       return {
         // The token itself stays out of argv: it is only in the env the CLI expands the placeholders from.

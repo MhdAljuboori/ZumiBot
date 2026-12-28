@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { WebSocket } from 'ws'
 import type { ChatMeta } from '@zumibot/shared/types'
+import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { createHandlers, type HandlerDeps } from '../../src/rpc/handlers'
 import { CHAT_ARG } from '../../src/rpc/embedGuard'
 import { PANEL_METHODS, PANEL_TEXT, createPanelHub, panelHandlers, type PanelHubDeps } from '../../src/rpc/panelHub'
@@ -40,15 +41,36 @@ describe('what a paired browser may call', () => {
     }
     expect(await h['chats:list']!()).toEqual([{ id: 'c1' }])
   })
-  it('starts a chat only in a folder the owner chose for that agent, or a fresh one', async () => {
-    const create = vi.fn(async () => 'made')
-    const h = panelHandlers(deps({ ...every, 'chats:create': create }))
-    expect(await h['chats:create']!('bob', '/shop')).toBe('made')
-    expect(await h['chats:create']!('bob', null)).toBe('made')
-    for (const cwd of ['/etc', '/other', undefined, 'scratch'])
-      await expect(h['chats:create']!('bob', cwd)).rejects.toThrow(PANEL_TEXT.folder)
-    await expect(h['app:gitFolder']!('/etc')).rejects.toThrow(PANEL_TEXT.folder)
-    expect(create).toHaveBeenCalledTimes(2)
+  describe('the folder of a new chat', () => {
+    const used: Partial<ChatMeta>[] = [
+      { id: 'c1', agentName: 'eve', cwd: '/api' },
+      { id: 'c2', agentName: 'eve', cwd: '/data/worktrees/x', worktree: { folder: '/site' } as ChatMeta['worktree'] },
+      { id: 'c3', agentName: 'eve', cwd: '/home/u/zumibot/cache/2026-12-26-ab' },
+      { id: 'c4', agentName: ZUMI_BOT_NAME, cwd: '/home/u/.claude/agents' },
+      { id: 'c5', agentName: 'eve', cwd: '/visitors', embed: { embedId: 'e', visitorId: 'v' } }
+    ]
+    const make = () => {
+      const create = vi.fn(async () => 'made')
+      return { create, h: panelHandlers(deps({ ...every, 'chats:create': create, 'chats:list': async () => used })) }
+    }
+    it('may be a fresh one, any agent’s last one or one a chat was started in', async () => {
+      const { h, create } = make()
+      for (const cwd of [null, '/shop', '/other', '/api', '/site']) expect(await h['chats:create']!('bob', cwd), String(cwd)).toBe('made')
+      expect(create).toHaveBeenCalledTimes(5)
+      expect(await h['app:gitFolder']!('/api')).toBe('app:gitFolder')
+    })
+    it('is refused anywhere else', async () => {
+      const { h, create } = make()
+      const paths = ['/etc', '/api/..', '/data/worktrees/x', '/home/u/zumibot/cache/2026-12-26-ab', '/home/u/.claude/agents', '/visitors']
+      for (const cwd of [...paths, undefined, 'scratch']) {
+        await expect(h['chats:create']!('bob', cwd), String(cwd)).rejects.toThrow(PANEL_TEXT.folder)
+        await expect(h['app:gitFolder']!(cwd), String(cwd)).rejects.toThrow(PANEL_TEXT.folder)
+      }
+      expect(create).not.toHaveBeenCalled()
+    })
+    it('is not checked for Zumi Bot, which always runs in its own', async () => {
+      expect(await make().h['chats:create']!(ZUMI_BOT_NAME, '/home/u/.claude/agents')).toBe('made')
+    })
   })
 })
 

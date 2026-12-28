@@ -10,6 +10,7 @@ import { PickService } from '../../src/core/picks/pickService'
 import { PickStore } from '../../src/core/picks/pickStore'
 import { PanelAccess } from '../../src/core/webpick/panelAccess'
 import { WEB_PICK_TEXT, WebPickRecorder } from '../../src/core/webpick/webPickRecorder'
+import { TabFiles } from '../../src/core/webtab/tabFiles'
 import { WebPickStore } from '../../src/core/webpick/webPickStore'
 import { createWebPickHandler } from '../../src/http/webPick'
 import { FAKE_PNG } from '../support/fakeBrowser'
@@ -20,6 +21,7 @@ const chat = (id: string, o: Partial<ChatMeta> = {}): ChatMeta =>
   ({ id, agentName: 'bob', title: `Chat ${id}`, cwd: '/w', createdAt: 1, updatedAt: 1, inFlight: false, sessionId: null, ...o }) as ChatMeta
 
 let root: string, file: string, clock: number, rig: Rig, store: WebPickStore, chats: ChatMeta[]
+let files: TabFiles
 let picks: PickService, recorder: WebPickRecorder, access: PanelAccess, views: number
 
 beforeEach(async () => {
@@ -55,7 +57,8 @@ beforeEach(async () => {
     secrets: () => ({ values: [SECRET], cards: [] })
   })
   access = new PanelAccess(() => clock)
-  const handler = createWebPickHandler({ store, access, limiter: createLimiter({ now: () => clock }), webDir: root })
+  files = new TabFiles([join(root, 'keys')])
+  const handler = createWebPickHandler({ store, access, files, limiter: createLimiter({ now: () => clock }), webDir: root })
   // The gate refuses everyone, so what answers here answers on the token alone.
   rig = await startRig({ gate: allowGate(false), webPick: handler })
 })
@@ -235,4 +238,25 @@ describe('a picked element', () => {
     ]
     for (const e of bad) await expect(recorder.record('c1', e)).rejects.toThrow(WEB_PICK_TEXT.element)
   })
+})
+
+it('gives an allowed file once, to a paired browser with its ticket, and only as it was shown', async () => {
+  const token = await pair()
+  const path = join(root, 'clip.mp4')
+  await fs.writeFile(path, 'video')
+  const held = await files.open([path])
+  if ('code' in held) throw new Error(held.code)
+  const get = (ticket: string, t: string | null = token) => call('GET', 'file', t, undefined, { 'X-ZumiBot-File': ticket })
+  const [file] = held.tickets()
+  expect(file).toMatchObject({ name: 'clip.mp4', mime: 'video/mp4', size: 5 })
+  expect((await get(file!.ticket, null)).status).toBe(401)
+  const res = await get(file!.ticket)
+  expect([res.status, await res.text()]).toEqual([200, 'video'])
+  expect((await get(file!.ticket)).status).toBe(410)
+  const [late] = held.tickets()
+  await fs.writeFile(path, 'another video')
+  expect((await get(late!.ticket)).status).toBe(410)
+  const [last] = held.tickets()
+  await held.close()
+  expect((await get(last!.ticket)).status).toBe(410)
 })

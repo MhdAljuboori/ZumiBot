@@ -79,6 +79,7 @@ export function createApi(
       ended: (key, code) => call('webtab:ended', key, code),
       onBegin: (cb) => rpc.on('webtab:begin', cb as (p: never) => void),
       onCommand: (cb) => rpc.on('webtab:command', cb as (p: never) => void),
+      onOpen: (cb) => rpc.on('webtab:open', cb as (p: never) => void),
       onEnd: (cb) => rpc.on('webtab:end', cb as (p: never) => void)
     },
     inputAnswer: (chatId, requestId, value) => call('input:answer', chatId, requestId, value),

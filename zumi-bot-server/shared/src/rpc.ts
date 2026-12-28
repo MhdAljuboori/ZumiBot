@@ -20,7 +20,8 @@ export type RpcResponse = { id: number; ok: true; value: unknown } | { id: numbe
 export type GuestWire = Exclude<GuestPush, { kind: 'items' }> | Extract<WirePush, { kind: 'items' }>
 export type RpcEvent =
   | { event: 'webtab:begin'; payload: { key: string; agent: string } }
-  | { event: 'webtab:command'; payload: { key: string; id: string; command: import('./webTab').TabCommand } }
+  | { event: 'webtab:command'; payload: { key: string; id: string; command: import('./webTab').TabWire } }
+  | { event: 'webtab:open'; payload: { key: string; id: string; url: string; agent: string } }
   | { event: 'webtab:end'; payload: { key: string } }
   | { event: 'previews:changed'; payload: { chatId: string } }
   | { event: 'guest:push'; payload: GuestWire } // only over /guest/ws, only for a chat in the invite's scope

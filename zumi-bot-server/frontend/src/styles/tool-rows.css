@@ -192,7 +192,10 @@
   outline-offset: 2px;
 }
 
+/* Keeps its width beside a long live thought, which is the one that gets cut. */
 .time-left {
+  flex: none;
+  white-space: nowrap;
   color: var(--fg-muted);
   font-size: 0.85em;
   margin-left: 0.5em;

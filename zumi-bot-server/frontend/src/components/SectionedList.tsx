@@ -37,19 +37,77 @@ export function useSections(stored: StoredLayout) {
 }
 export type Sections = ReturnType<typeof useSections>
 
-export function NewSectionButton({ sections }: { sections: Sections }) {
+interface NewMenuProps {
+  /** What the column lists, in the singular. */
+  noun: 'routine' | 'workflow'
+  sections: Sections
+  onNew: () => void
+}
+
+/** The header's one + with a menu, as in the Agents sidebar: a button per action would leave the title no room. */
+export function NewMenuButton({ noun, sections, onNew }: NewMenuProps) {
+  const [at, setAt] = useState<{ right: number; top: number; above: number } | null>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const close = useCallback(() => setAt(null), [])
+  useDismiss(at !== null, close, menuRef)
+  useFitInViewport(menuRef, at, at?.above)
   return (
-    <button
-      type="button"
-      className="head-btn"
-      data-testid="new-section"
-      aria-label="New section"
-      data-tip="New section"
-      disabled={!sections.ready}
-      onClick={() => sections.create()}
-    >
-      <MenuIcon name="folderPlus" className="glyph" />
-    </button>
+    <>
+      <button
+        type="button"
+        className={at ? 'head-btn open' : 'head-btn'}
+        data-testid="list-new"
+        aria-label="New"
+        aria-haspopup="menu"
+        aria-expanded={at !== null}
+        data-tip={`New ${noun} or section`}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect()
+          setAt(at ? null : { right: r.right, top: r.bottom + 4, above: r.top - 4 })
+        }}
+      >
+        <Glyph name="plus" />
+      </button>
+      {at && (
+        <div
+          ref={menuRef}
+          className="menu"
+          role="menu"
+          aria-label="New"
+          data-testid="list-new-menu"
+          style={{ left: at.right, top: at.top, transform: 'translateX(-100%)' }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            autoFocus
+            data-testid={`new-${noun}`}
+            onClick={() => {
+              close()
+              onNew()
+            }}
+          >
+            <MenuIcon name={noun === 'routine' ? 'clock' : 'workflow'} />
+            New {noun}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="new-section"
+            disabled={!sections.ready}
+            onClick={() => {
+              close()
+              sections.create()
+            }}
+          >
+            <MenuIcon name="folderPlus" />
+            New section
+          </button>
+        </div>
+      )}
+    </>
   )
 }
 

@@ -10,7 +10,7 @@ An agent with [computer use](/computer/computer-use/) can also work on your own 
 ## What you see
 
 - **The agent's own cursor.** A pointer in the agent's color, with the agent's name and a **Stop** button beside it, shows where the agent is working. It moves in a small circle while the agent is working, even when it stays in one place, and sparks when the agent clicks. When the agent finishes, its cursor turns into a check mark and fades away.
-- **It borrows your mouse and keyboard.** On X11, each action takes a split second: your own cursor hides, then your mouse goes back where it was. On Wayland, your mouse moves with the agent, stays visible, and stays where the agent left it.
+- **It borrows your mouse and keyboard.** On X11, each action takes a split second: your own cursor hides, then your mouse goes back where it was. On Wayland, the agent presses most buttons, links and checkboxes without touching your mouse, so you can keep working. When it has to click a spot on the screen, drag, scroll or type, your mouse or keyboard focus moves with it, and your mouse stays where the agent left it.
 - **Your keyboard stays yours.** The agent types only into the window it clicked or chose, and brings that window to the front before it types. On Wayland it checks before every character and stops if you switch windows.
 - **One agent at a time.** If two agents want to use your computer, the second one waits until the first one finishes.
 - **A card for every action.** Every click, drag, scroll, key and piece of typing waits for your Approve, even in Auto mode. ZumiBot comes to the front on that chat so you can approve it right away. Taking screenshots and listing windows or apps don't need a card.
@@ -33,7 +33,9 @@ If something is missing, the agent tells you what is missing and how to fix it, 
 2. Install cua-driver's GNOME extension `winrects@cua` (v10 or later) by running `~/.cua-driver/packages/current/wayland-helper/install.sh`. You can copy the command from **My computer** in Agent Studio when the extension is missing.
 3. Sign out and back in once.
 
-GNOME asks for permission on the first click or key. Looking at your screen never opens the dialog. You have two minutes to answer. If you refuse, that agent can ask again in a later turn. To stop an agent, end the screen sharing from GNOME's top bar. It can't control your screen again in that turn, and GNOME asks you again the next time. The session closes after two idle minutes and can reopen without a dialog using the saved permission. If your screen is locked, the agent's request is refused right away without a dialog.
+GNOME asks for permission the first time the agent needs your mouse or keyboard. Pressing a button without them doesn't ask, but still waits for your Approve in ZumiBot.
+
+The agent's own cursor on Wayland needs the desktop app v0.9.2 or later. A server update alone doesn't update the desktop app. Looking at your screen never opens the dialog. You have two minutes to answer. If you refuse, that agent can ask again in a later turn. To stop an agent, end the screen sharing from GNOME's top bar. It can't control your screen again in that turn, and GNOME asks you again the next time. The session closes after two idle minutes and can reopen without a dialog using the saved permission. If your screen is locked, the agent's request is refused right away without a dialog.
 
 ## Good to know
 
@@ -41,5 +43,5 @@ GNOME asks for permission on the first click or key. Looking at your screen neve
 - It never types passwords or codes. It asks you to do that part yourself.
 - On X11, the agent can type any text, in any language, whatever keyboard layout you have switched to.
 - On Wayland, the agent can switch between your configured keyboard layouts and switches back when done, unless its window lost focus. If no layout can type a character, such as an emoji, the agent leaves the entire text untyped.
-- Try not to use your mouse while an action you approved is running, since the agent is borrowing it.
+- Try not to use your mouse while an action you approved is running, since the agent may be borrowing it.
 - An agent on your computer can open your files and apps like you can. Read each card before you approve it.

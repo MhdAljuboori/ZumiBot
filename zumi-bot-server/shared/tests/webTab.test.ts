@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseTabCommand, parseTabOffer, parseTabResult } from '../src/webTab'
+import { openTarget, parseTabCommand, parseTabOffer, parseTabResult, parseTabWire, siteOrigins } from '../src/webTab'
 import { panelMessage, shellMessage } from '../src/webPanel'
 describe('tab contract', () => {
   const commands = [
@@ -34,6 +34,26 @@ describe('tab contract', () => {
     { op: 'scroll', deltaY: 0.5 },
     { op: 'select', ref: '1', values: [] }
   ])('rejects invalid command %j', (c) => expect(parseTabCommand(c)).toBeNull())
+  it('keeps paths on the server and tickets off the agent', () => {
+    const asked = { op: 'upload', ref: '1', paths: ['/a.mp4'] }
+    const file = { name: 'a.mp4', mime: 'video/mp4', size: 3, ticket: 'x'.repeat(43) }
+    const told = { op: 'attach', ref: '1', files: [file] }
+    const look = { op: 'canUpload', ref: '1', count: 1 }
+    expect(parseTabCommand(asked)).toEqual(asked)
+    expect(parseTabWire(asked)).toBeNull()
+    for (const c of [told, look]) {
+      expect(parseTabWire(c)).toEqual(c)
+      expect(parseTabCommand(c)).toBeNull()
+    }
+    for (const paths of [[], [''], Array(6).fill('/a')]) expect(parseTabCommand({ ...asked, paths })).toBeNull()
+    for (const f of [
+      { ...file, path: '/a.mp4' },
+      { ...file, ticket: 'x' },
+      { ...file, size: -1 }
+    ])
+      expect(parseTabWire({ ...told, files: [f] })).toBeNull()
+    expect(parseTabCommand({ op: 'steps', steps: [asked] })).toBeNull()
+  })
   const offer = { key: '12345678-1234-4234-8234-123456789abc', origin: 'https://example.com' }
   it('accepts origin-only offers', () => {
     expect(parseTabOffer(offer)).toEqual(offer)
@@ -69,5 +89,59 @@ describe('tab contract', () => {
     expect(shellMessage({ type: 'tab', offer: null })).toEqual({ type: 'tab', offer: null })
     expect(shellMessage({ type: 'tab-result', id: 'command', result: { ok: false, code: 'eval' } })).toBeNull()
     expect(shellMessage({ type: 'tab-ended', key: offer.key, code: 'denied' })).toBeNull()
+  })
+})
+
+describe('opening a tab', () => {
+  const key = '12345678-1234-4234-8234-123456789abc'
+  it('takes an address or a reference, never both', () => {
+    for (const c of [
+      { op: 'open', url: 'https://example.com/a?b=1' },
+      { op: 'open', ref: 'kqz1' },
+      { op: 'use', tab: 1 }
+    ]) {
+      expect(parseTabCommand(c)).toEqual(c)
+      expect(parseTabWire(c)).toBeNull()
+    }
+    // The server's own question: the shell answers it, no agent may ask it.
+    expect(parseTabWire({ op: 'link', ref: 'kqz1' })).toEqual({ op: 'link', ref: 'kqz1' })
+    expect(parseTabCommand({ op: 'link', ref: 'kqz1' })).toBeNull()
+    for (const c of [{ op: 'open' }, { op: 'open', url: 'https://a.com', ref: 'kqz1' }, { op: 'use', tab: 0 }, { op: 'use' }])
+      expect(parseTabCommand(c)).toBeNull()
+    expect(parseTabCommand({ op: 'steps', steps: [{ op: 'open', url: 'https://a.com' }] })).toBeNull()
+  })
+  it('opens only what Chrome can let us into: https, or this computer', () => {
+    expect(openTarget('https://example.com/a')?.origin).toBe('https://example.com')
+    expect(openTarget('http://localhost:4200/')?.origin).toBe('http://localhost:4200')
+    for (const u of [
+      'http://example.com',
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+      'https://u:p@example.com',
+      'example.com',
+      'chrome://x'
+    ])
+      expect(openTarget(u)).toBeNull()
+  })
+  it('counts a site and its www twin as one, and nothing else', () => {
+    expect(siteOrigins('https://example.com')).toEqual(['https://example.com', 'https://www.example.com'])
+    expect(siteOrigins('https://www.example.com')).toEqual(['https://www.example.com', 'https://example.com'])
+    expect(siteOrigins('https://app.example.com')).toEqual(['https://app.example.com'])
+    expect(siteOrigins('http://127.0.0.1:8080')).toHaveLength(1)
+    expect(siteOrigins('http://localhost:4200')).toEqual(['http://localhost:4200'])
+  })
+  it('checks the messages, and an offer that says new tabs work', () => {
+    const open = { type: 'tab-open', key, id: 'c', url: 'https://example.com/a', agent: 'A' }
+    expect(panelMessage(open)).toEqual(open)
+    expect(panelMessage({ ...open, url: 'http://example.com' })).toBeNull()
+    expect(panelMessage({ type: 'tab-access', origin: 'https://example.com' })).not.toBeNull()
+    expect(panelMessage({ type: 'tab-access', origin: 'https://example.com/a' })).toBeNull()
+    expect(shellMessage({ type: 'tab-opens' })).toEqual({ type: 'tab-opens' })
+    const offer = { key, origin: 'https://example.com', opens: true }
+    expect(parseTabOffer(offer)).toEqual(offer)
+    expect(parseTabOffer({ ...offer, opens: 'yes' })).toBeNull()
+    expect(parseTabResult({ ok: true, link: 'https://example.com/x' })).toEqual({ ok: true, link: 'https://example.com/x' })
+    // Only the server says these were done.
+    expect(parseTabResult({ ok: true, done: [{ op: 'open', label: 'x' }] })).toBeNull()
   })
 })

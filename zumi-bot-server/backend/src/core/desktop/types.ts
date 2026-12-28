@@ -20,6 +20,8 @@ export interface DesktopInstance {
   readonly screen?: { width: number; height: number; scale: number }
   /** Reads `screen` again: the user can change its scale or resolution at any time. */
   measure?(signal: AbortSignal): Promise<void>
+  /** GNOME Wayland: clicks on elements go through the app's accessibility action, not the user's only pointer. */
+  readonly backgroundClicks?: boolean
   prepareInput?(signal: AbortSignal): Promise<CuaResult>
   /** How often the user has ended the screen share; a change during a turn means they said no to it. */
   sharesEnded?(): number

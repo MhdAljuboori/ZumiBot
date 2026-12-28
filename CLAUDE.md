@@ -9,14 +9,14 @@ Run from root (npm workspaces, Node >= 22).
 ```bash
 npm test
 npx vitest run zumi-bot-server/backend/tests/core/chatService.test.ts # one file
-npx vitest run --project backend -t "some test name" # one project
+npx vitest run --project backend -t "name" # a project
 npm run typecheck
 npm run lint # promise-safety rules
-npm run build:server # frontend (vite), then backend
+npm run build:server # frontend, backend
 npm run build # + desktop shell
-npm run dev # build:server, then electron-vite dev
+npm run dev # build:server, then electron-vite
 npm run build:deb
-npm run bump:patch # bump every workspace + a CHANGELOG section (:minor, :major, bump:set -- X.Y.Z)
+npm run bump:patch # every workspace + a CHANGELOG section (:minor, :major, bump:set -- X.Y.Z)
 npm run desktop:check # computer use programs
 ```
 
@@ -27,7 +27,7 @@ npm run desktop:check # computer use programs
 - `zumi-bot-server/shared` – shared types/pure helpers, imported as `@zumibot/shared/<file>` (raw `.ts`). `types.ts` holds the UI/server contract, `ZumiBotApi`.
 - `zumi-bot-server/backend` – Node server/auth/CLI. Vite emits self-contained `dist/server.mjs`, with `dist/login/` and `dist/web/` beside it.
 - `zumi-bot-server/frontend` – React 19 (Tiptap, react-markdown, KaTeX, Mermaid).
-- `zumi-bot-desktop` – Electron (package `zumibot`). Loads UI pages from the connected server; no UI bundle.
+- `zumi-bot-desktop` – Electron (package `zumibot`). Loads the connected server's UI; bundles none.
 - `zumi-bot-docs` – Astro Starlight docs (docs.zumibot.run).
 - `docs/superpowers/` – specs/plans/handoffs.
 
@@ -130,7 +130,7 @@ Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Front
 - [Terminal input](docs/architecture/terminal-input.md): `core/terminalInput/`, `InputRequest*`
 - [Terminals](docs/architecture/terminals.md): `core/terminals/`, `Terminal*.tsx`, `useTerminals.ts`
 - [Browser audit tools](docs/architecture/browser.md): `core/browser/`
-- [Chrome extension](docs/architecture/chrome-extension.md): `core/web{pick,tab}/`, `src/extension/`
+- [Chrome extension](docs/architecture/chrome-extension.md): `core/web{pick,tab}/`, `src/extension/`; [selected text](docs/architecture/selected-text.md)
 - [Browser recording](docs/architecture/browser-recording.md): `recordingSession.ts`, `browserStep.ts`
 - [Vault](docs/architecture/vault.md): `core/vault/`, `shared/src/vault.ts`, `deploy/vaultSync.mjs`, `VaultSettings.tsx`
 - [Channels](docs/architecture/channels.md): `core/channels/`
@@ -148,7 +148,7 @@ Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Front
 
 ## Testing notes
 
-- Vitest projects run in `node`. Frontend tests cover only pure `src/{state,net}/` modules: keep logic out of components.
+- Vitest runs in `node`. Frontend tests cover only pure `src/{state,net}/` modules: keep logic out of components.
 - Backend HTTP/WebSocket tests use `tests/http/helpers.ts`; frontend socket ones `tests/net/fakeSocket.ts`.
 
 ## Conventions

@@ -14,7 +14,7 @@
 // navigation of the app tab never cuts one off.
 //
 // DOM hooks relied on (data-testid): mode-tab-workflows, workflows-waiting, workflow-row (+ data-workflow-id),
-//   workflow-run-row (+ data-run-id), workflows-placeholder, new-workflow, workflow-editor, workflow-name, wf-canvas,
+//   workflow-run-row (+ data-run-id), workflows-placeholder, list-new, new-workflow, workflow-editor, workflow-name, wf-canvas,
 //   wf-node (+ data-step-id, data-state), wf-port-yes, wf-port-no, wf-port-add-<port>, wf-add, wf-add-menu,
 //   wf-add-llm, wf-add-wait, wf-add-notify, wf-edge-bar, wf-edge-add, wf-edge-delete, rf__edge-<id> (React Flow's), wf-save,
 //   wf-unsaved, wf-enabled, wf-more, wf-delete, wf-duplicate, wf-notice (+ data-tone), wf-run, wf-run-dialog, wf-run-input,
@@ -921,6 +921,7 @@ async function main() {
       await page.goto(`${h.origin}/workflows`) // a fresh socket, after the frame listener
       await page.locator(tid('workflows-placeholder')).waitFor({ timeout: T })
       const before = saves.length
+      await page.click(tid('list-new'))
       await page.click(tid('new-workflow'))
       await page.locator(tid('workflow-editor')).waitFor({ timeout: T })
       assert((await page.locator(tid('workflow-name')).inputValue()) === 'New workflow', 'the new workflow is not called "New workflow"')
@@ -958,6 +959,7 @@ async function main() {
         `the first save stored ${JSON.stringify(first && { name: first.name, steps: first.steps.length, enabled: first.enabled })}`
       )
 
+      await page.click(tid('list-new'))
       await page.click(tid('new-workflow'))
       await page.waitForURL(`${h.origin}/workflows`, { timeout: T })
       await waitFor(async () => (await page.locator(tid('workflow-name')).inputValue()) === 'New workflow', T, 'the second New to be blank')

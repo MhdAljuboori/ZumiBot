@@ -1,4 +1,5 @@
 import { WEB_PICK_ROUTE, WEB_PICK_V, type WebPickOpen } from '@zumibot/shared/webPick'
+import { TAB_FILE_HEADER } from '@zumibot/shared/webTab'
 
 // The Chrome extension's calls to the paired server: a bearer token, never a cookie.
 
@@ -73,4 +74,17 @@ export const openPanel = async (s: WebPickServer): Promise<WebPickOpen> =>
   (await call(s.origin, 'open', { method: 'POST', headers: headers(s.token) })) as WebPickOpen
 export const unpair = async (s: WebPickServer): Promise<void> => {
   await call(s.origin, 'unpair', { method: 'POST', headers: headers(s.token) })
+}
+/** A file the user allowed into their tab, for its one-time ticket; null when the server no longer gives it. */
+export async function tabFile(s: WebPickServer, ticket: string, signal: AbortSignal): Promise<Blob | null> {
+  const res = await fetch(`${s.origin}${WEB_PICK_ROUTE}file`, {
+    headers: { Authorization: `Bearer ${s.token}`, [TAB_FILE_HEADER]: ticket },
+    credentials: 'omit',
+    redirect: 'error',
+    cache: 'no-store',
+    signal
+  })
+  if (res.status === 410) return null
+  if (!res.ok) throw new Error('no file')
+  return res.blob()
 }

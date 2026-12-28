@@ -1,6 +1,6 @@
 ---
 title: ZumiBot in your own Chrome
-description: Chat with your agents in Chrome's side panel, let one use the tab beside it, and click any element on any site to tell one to fix it.
+description: Chat with your agents in Chrome's side panel, ask about text you select, let one use the tab beside it, and click any element to tell one to fix it.
 sidebar:
   order: 2
 ---
@@ -43,11 +43,11 @@ Chats in the panel update with your ZumiBot server. The extension around them do
 
 **Not now** hides the notice until the next version. Most ZumiBot releases leave the extension as it is, and then no notice appears.
 
-An extension downloaded from ZumiBot 0.9.0 has no such notice and cannot let agents use the open tab. Download it once more the same way.
+An extension downloaded from ZumiBot 0.9.0 has no such notice and cannot let agents use the open tab. One from before 0.9.3 cannot open new tabs. Download it once more the same way.
 
 ## Chat beside a page
 
-The panel opens on your recent chats and rooms. Search them, open one, or press **New chat** and choose an agent. A new chat starts in the folder that agent last worked in, or in a new empty one. Replies, files, approvals, questions and plans work as they do in ZumiBot. For everything the panel leaves out, open ZumiBot itself.
+The panel opens on your recent chats and rooms. Search them, open one, or press **New chat** and choose an agent. Then choose the folder to work in: any folder your chats have used before, with the agent's last one at the top, or **Fresh folder** for a new, empty one. Type to search the list. To work in a folder no chat has used yet, start its first chat in ZumiBot. Replies, files, approvals, questions and plans work as they do in ZumiBot. For everything the panel leaves out, open ZumiBot itself.
 
 The gear at the top turns **Falling snow**, **Undo send** and **Time left** on or off. They are the same switches as in **Settings**, **General**: a change in one place shows in the other, and on all your devices. The panel also follows your theme and color.
 
@@ -69,11 +69,37 @@ Ask for something on the page beside the panel, such as "open my settings and re
 
 One **Allow** covers that tab on that site until the reply ends. Your next message asks again. Access also ends when you close the tab or the panel, or when the tab goes to another site.
 
+### Let it open new tabs
+
+The agent can also open a new tab, for a link or for another site, such as "compare this with the price on example.com". A card names the site first. Press **Allow** in the side panel. The first time for a site, Chrome asks too: allow it there as well. The agent can then work in the new tab and go back to the first one, until its reply ends. It can open up to five tabs in a reply, and they stay open for you.
+
+Chrome remembers the sites you allowed, but the agent still needs a new **Allow** for each message. **Disconnect** takes them all back.
+
+### Upload a file
+
+Ask the agent to put a file on the page, such as "upload `~/Downloads/clip.mp4` here". A second card shows the file's full path, its size and the site. Press **Allow** and the site gets the file. **Every upload asks again**, and **Deny** refuses only that one.
+
+- The file must be on the computer your ZumiBot server runs on. If it is somewhere else, attach it to your message first (up to 25 MB).
+- Up to 5 files at a time, 200 MB together. Your vault and the audit log can never be uploaded.
+- Some sites do not accept files this way. Then add the file yourself, and the agent can fill in the rest.
+- If the agent says your extension is too old, [update it](#update-it).
+
+### What it cannot do
+
 The agent cannot read or fill in passwords, card numbers and one-time codes. When the page asks you to confirm something in a box of its own, you answer it. A few sites ignore an agent's clicks, and then it tells you what to press.
 
 :::caution
 After **Allow**, the page's text goes to your ZumiBot server and to the agent's AI model, and stays in the agent's own history on your server. The chat keeps only what was done, such as "Clicked Save". The agent is told to ask before it deletes, sends or pays for something you did not ask for, but that is an instruction, not a lock. A page could also contain text meant to mislead it. Allow it only on sites you trust, and use **Stop** if it does something you did not want.
 :::
+
+## Ask about selected text
+
+Select text on the page beside the panel. A chip above the message box shows the site and the length, such as **x.com · 10 characters selected**. Write your question, such as "translate this" or "write a reply", and press **Send**: the text goes after your message as a quote, with the page's address.
+
+- Click the chip to see the text that is sent. Press **✕** to leave it out.
+- It goes with one message. Select again to use it again.
+- Up to 10,000 characters are sent. The chip tells you when a selection is longer.
+- If no chip appears, click the ZumiBot button in Chrome's toolbar once on that tab. Text in form fields, embedded frames and PDF files is not picked up.
 
 ## Pick an element
 
@@ -91,7 +117,7 @@ After **Allow**, the page's text goes to your ZumiBot server and to the agent's 
 
 ## What is sent
 
-Of the sites you visit, only the elements you click, and only when you send the message:
+Of the sites you visit, only the text you select and the elements you click, and only when you send the message. For an element, that is:
 
 - a picture of the element, cut out of the page
 - its HTML, shortened, and its colors, fonts and spacing

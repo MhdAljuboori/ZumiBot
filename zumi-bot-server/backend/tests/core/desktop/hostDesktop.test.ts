@@ -17,7 +17,7 @@ import {
   type PlanContext
 } from '../../../src/core/desktop/desktopTools'
 import type { HostSession } from '../../../src/core/desktop/hostSession'
-import { createHostAdapter, hostMissing } from '../../../src/core/desktop/hostDesktop'
+import { createHostAdapter, hostMissing, toScreenFrames, type WindowRect } from '../../../src/core/desktop/hostDesktop'
 import { combineDesktopTurns } from '../../../src/core/desktop/desktopTurns'
 import { desktopUnavailablePrompt, hostDesktopPrompt, hostUnavailablePrompt } from '../../../src/core/desktop/desktopPrompt'
 import type { DesktopTurn } from '../../../src/core/desktop/desktopIpc'
@@ -99,6 +99,26 @@ describe('host plan', () => {
     expect(plan({ op: 'key', stamp, keys: ['Control', 's'] }).calls[0].args).toEqual({ op: 'key', keys: ['ctrl', 's'] })
     expect(plan({ op: 'type', stamp, text: 'hi', element: 'e1' }).calls.map((c) => c.args.op)).toEqual(['click', 'type'])
   })
+  it('clicks an element without the pointer where the user only has one', () => {
+    const element = (over: object) =>
+      new Map([['e1', { cuaToken: 's00000001:3', frame: { x: 400, y: 200, width: 40, height: 20 }, window: 2, action: 'press', ...over }]])
+    const click: DesktopCommand = { op: 'click', stamp, element: 'e1' }
+    const wayland = (over: object = {}) => host({ background: true, elements: element(over) })
+    expect(plan(click, wayland()).calls).toEqual([
+      { tool: 'click', args: { element_token: 's00000001:3' }, point: { x: 420, y: 210 } },
+      // Keys that follow go to the clicked window.
+      { tool: POINTER_TOOL, args: { op: 'focus', window: 2 } }
+    ])
+    const usesPointer = (command: DesktopCommand, c: PlanContext) => plan(command, c).calls[0].tool === POINTER_TOOL
+    // On X11 the pointer is hidden and put back, so nothing changes there.
+    expect(usesPointer(click, host({ elements: element({}) }))).toBe(true)
+    // "activate" presses Enter in a text field, "doDefault" may do nothing at all.
+    for (const action of ['activate', 'doDefault', undefined]) expect(usesPointer(click, wayland({ action }))).toBe(true)
+    expect(usesPointer({ ...click, button: 'right' }, wayland())).toBe(true)
+    expect(usesPointer({ ...click, count: 2 }, wayland())).toBe(true)
+    expect(usesPointer({ ...click, modifiers: ['ctrl'] }, wayland())).toBe(true)
+    expect(usesPointer({ op: 'type', stamp, text: 'hi', element: 'e1' }, wayland())).toBe(true)
+  })
   it('refuses points outside the screenshot and stale elements', () => {
     expect(cuaPlan({ op: 'click', stamp, x: 1280, y: 5 }, host())).toMatchObject({ error: { code: 'out_of_bounds' } })
     expect(cuaPlan({ op: 'click', stamp, element: 'e9' }, host())).toMatchObject({ error: { code: 'stale' } })
@@ -120,6 +140,53 @@ describe('host plan', () => {
       1.5
     )
     expect(windows).toMatchObject({ ok: true, data: { windows: [{ windowId: 2, bounds: { x: 200, y: 100, width: 400, height: 200 } }] } })
+  })
+})
+
+describe('element positions on GNOME Wayland', () => {
+  // Measured on GNOME 46: what cua-driver reports, and where the window's buffer and visible frame are.
+  const at = (x: number, y: number, w: number, h: number) => ({ x, y, w, h })
+  const frames = (elements: object[], rect: WindowRect) => toScreenFrames(elements as never, rect).map((e) => e.frame)
+
+  it('moves GTK 3 elements from the window to the screen', () => {
+    const rect = { x: 208, y: 43, w: 500, h: 337, buffer_x: 182, buffer_y: 20 }
+    expect(
+      frames(
+        [
+          { role: 'push button', depth: 3, frame: at(494, 27, 28, 28) },
+          { role: 'push button', depth: 2, frame: at(26, 60, 500, 34) }
+        ],
+        rect
+      )
+    ).toEqual([at(676, 47, 28, 28), at(208, 80, 500, 34)])
+  })
+  it('leaves GTK 4 elements, which are on the screen already', () => {
+    const rect = { x: 208, y: 380, w: 360, h: 497, buffer_x: 147, buffer_y: 325 }
+    const elements = [
+      { role: 'application', depth: 0, frame: at(208, 380, 360, 497) },
+      { role: 'button', depth: 10, frame: at(224, 727, 64, 44) },
+      { role: 'button', depth: 10 }
+    ]
+    expect(frames(elements, rect)).toEqual([at(208, 380, 360, 497), at(224, 727, 64, 44), undefined])
+  })
+  it("moves Chrome's own buttons, but not the page's, and drops the shadow it counts twice", () => {
+    const rect = { x: 708, y: 43, w: 925, h: 1037, buffer_x: 698, buffer_y: 33 }
+    const elements = [
+      { role: 'frame', depth: 0, frame: at(10, 10, 945, 1060) },
+      { role: 'push button', depth: 6, frame: at(98, 66, 34, 37) },
+      { role: 'document web', depth: 6, frame: at(20, 110, 925, 947) },
+      { role: 'push button', depth: 7, frame: at(726, 152, 79, 21) },
+      { role: 'link', depth: 7, frame: at(726, 4000, 40, 17) },
+      { role: 'push button', depth: 6, frame: at(26, 26, 28, 28) }
+    ]
+    expect(frames(elements, rect)).toEqual([
+      at(698, 33, 945, 1060),
+      at(786, 89, 34, 37),
+      at(708, 133, 925, 947),
+      at(716, 142, 79, 21),
+      at(716, 3990, 40, 17),
+      at(714, 49, 28, 28)
+    ])
   })
 })
 
@@ -238,6 +305,10 @@ describe('the drawn agent cursor', () => {
 it.skipIf(process.platform !== 'linux')(
   'uses the current session at launch and guards Wayland screenshots without opening the portal',
   async () => {
+    let reply: object | undefined
+    const askHelper = vi.fn(async (_method: string) =>
+      JSON.stringify([{ id: 7, x: 226, y: 123, w: 500, h: 300, buffer_x: 200, buffer_y: 100 }])
+    )
     let screenSize = { width: 1024, height: 768 }
     class Cua extends EventEmitter {
       exitCode: number | null = null
@@ -252,7 +323,7 @@ it.skipIf(process.platform !== 'linux')(
               ? { protocolVersion: request.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fake', version: '1' } }
               : request.method === 'tools/list'
                 ? { tools: [] }
-                : { content: [], structuredContent: screenSize }
+                : { content: [], structuredContent: reply ?? screenSize }
           if (request.method === 'tools/call') this.tools.push(request.params.name)
           if ('id' in request) this.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\n')
           done()
@@ -297,6 +368,7 @@ it.skipIf(process.platform !== 'linux')(
       env: local,
       readSession,
       screenLocked,
+      askHelper,
       portal: { forAgent, close: async () => {} },
       spawn: ((_file: string, _args: string[], o: { env: NodeJS.ProcessEnv }) => {
         children.push(o.env)
@@ -314,6 +386,15 @@ it.skipIf(process.platform !== 'linux')(
       expect(forAgent).toHaveBeenCalledOnce()
       expect(await first.call('get_desktop_state', {}, signal)).toMatchObject({ isError: true, structuredContent: { code: 'locked' } })
       expect(cua[0].tools).toEqual(['get_screen_size'])
+      // An unlocked screen: elements come back where they are on the screen, and cua's own cursor goes after a click.
+      screenLocked.mockResolvedValue(false)
+      reply = { elements: [{ role: 'push button', depth: 1, frame: { x: 30, y: 60, w: 40, h: 20 } }] }
+      expect(await first.call('get_window_state', { window_id: 7 }, signal)).toMatchObject({
+        structuredContent: { elements: [{ frame: { x: 230, y: 160 } }] }
+      })
+      await first.call('click', {}, signal)
+      expect(askHelper.mock.calls.map(([method]) => method)).toEqual(['GetRects', 'HideCursor'])
+      reply = undefined
       expect(first.screen).toEqual({ width: 1024, height: 768, scale: 1 })
       screenSize = { width: 1536, height: 864 }
       await first.measure!(signal)

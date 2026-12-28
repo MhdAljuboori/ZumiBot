@@ -41,10 +41,13 @@ it('serves its tools, passes checked commands on, and dies with its turn', async
       'tab_click',
       'tab_type',
       'tab_select',
+      'tab_upload',
       'tab_scroll',
       'tab_back',
       'tab_wait',
-      'tab_steps'
+      'tab_steps',
+      'tab_open',
+      'tab_use'
     ])
     expect(await client.callTool({ name: 'tab_observe', arguments: {} })).toEqual({ content: [{ type: 'text', text: 'yes' }] })
     expect(await client.callTool({ name: 'tab_back', arguments: {} })).toEqual({ isError: true, content: [{ type: 'text', text: 'no' }] })

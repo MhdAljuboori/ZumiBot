@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { displayName } from '@zumibot/shared/agentName'
 import { PICKS_PER_MESSAGE_MAX } from '@zumibot/shared/picks'
+import type { WebSelection } from '@zumibot/shared/webSelection'
 import type { TabOffer } from '@zumibot/shared/webTab'
 import { api } from './api'
 import { onShell, panelPage, tellShell } from './net/panel'
 import { TOO_MANY_PICKS, localPick, type LocalPick } from './state/draftPicks'
 import { draftPick } from './state/webPick'
+import { noSelection, selectionDone, selectionOffered, selectionShown, type PanelSelection } from './state/webSelection'
 import { noPanelTab, tabOffered, tabSent, tabToSend, type PanelTab } from './state/webTab'
 
 export interface PanelShell {
@@ -21,6 +23,11 @@ export interface PanelShell {
   setTabOff(off: boolean): void
   /** The tab that goes with the message being sent now, or null. ✕ held for that message only. */
   takeTab(): TabOffer | null
+  /** The text selected on the page, which goes with the next message. */
+  selection: WebSelection | null
+  dropSelection(): void
+  /** The selection for the message being sent now, or null. It goes once. */
+  takeSelection(): WebSelection | null
 }
 
 /**
@@ -38,11 +45,18 @@ export function usePanelShell(chatId: string | null, onPicked: (chatId: string, 
     tabNow.current = next
     setTab(next)
   }, [])
+  const [selection, setSelection] = useState<PanelSelection>(noSelection)
+  const selectionNow = useRef(selection)
+  const changeSelection = useCallback((next: PanelSelection): void => {
+    selectionNow.current = next
+    setSelection(next)
+  }, [])
   const picked = useRef(onPicked)
   picked.current = onPicked
 
   useEffect(() => {
     if (!panelPage) return
+    let uploads = false
     const off = onShell((m) => {
       if (m.type === 'picking') {
         setPicking(m.on)
@@ -52,6 +66,9 @@ export function usePanelShell(chatId: string | null, onPicked: (chatId: string, 
         const d = draftPick(m.pick)
         if (d) setWaiting((all) => [...all, localPick(d)])
       } else if (m.type === 'tab') changeTab(tabOffered(tabNow.current, m.offer))
+      else if (m.type === 'tab-opens') changeTab({ ...tabNow.current, opens: true })
+      else if (m.type === 'uploads') uploads = true
+      else if (m.type === 'selection') changeSelection(selectionOffered(selectionNow.current, m.selection))
       // A socket that dropped has ended the use on the server already, so an answer that fails is no news.
       else if (m.type === 'tab-result') api.webTab.result(m.id, m.result).catch(() => undefined)
       else if (m.type === 'tab-ended') {
@@ -67,7 +84,14 @@ export function usePanelShell(chatId: string | null, onPicked: (chatId: string, 
         using.set(key, (using.get(key) ?? 0) + 1)
         tellShell({ type: 'tab-begin', key, agent: displayName(agent) })
       }),
-      api.webTab.onCommand(({ key, id, command }) => tellShell({ type: 'tab-run', key, id, command })),
+      api.webTab.onCommand(({ key, id, command }) => {
+        if (command.op === 'canUpload' && !uploads) api.webTab.result(id, { ok: false, code: 'old' }).catch(() => undefined)
+        else tellShell({ type: 'tab-run', key, id, command })
+      }),
+      api.webTab.onOpen(({ key, id, url, agent }) => {
+        using.set(key, 1)
+        tellShell({ type: 'tab-open', key, id, url, agent: displayName(agent) })
+      }),
       api.webTab.onEnd(({ key }) => {
         const left = (using.get(key) ?? 0) - 1
         if (left > 0) return void using.set(key, left)
@@ -83,7 +107,7 @@ export function usePanelShell(chatId: string | null, onPicked: (chatId: string, 
     ]
     tellShell({ type: 'ready' })
     return () => offs.forEach((f) => f())
-  }, [changeTab])
+  }, [changeTab, changeSelection])
 
   useEffect(() => {
     if (waiting.length === 0) return
@@ -120,6 +144,13 @@ export function usePanelShell(chatId: string | null, onPicked: (chatId: string, 
       const offer = tabToSend(tabNow.current)
       changeTab(tabSent(tabNow.current))
       return offer
-    }, [changeTab])
+    }, [changeTab]),
+    selection: selectionShown(selection),
+    dropSelection: useCallback(() => changeSelection(selectionDone(selectionNow.current)), [changeSelection]),
+    takeSelection: useCallback(() => {
+      const s = selectionShown(selectionNow.current)
+      changeSelection(selectionDone(selectionNow.current))
+      return s
+    }, [changeSelection])
   }
 }

@@ -2,6 +2,18 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.9.3 — 2026-12-28
+
+- Agents can open new tabs from Chrome's side panel: ask for something on another site, or behind a link that opens a new tab, and press **Allow** on the card that names the site. The first time for a site, Chrome asks too. The agent works in the new tab with your sign-in and can go back to the first one, until its reply ends. Download the extension once more in **Settings**, **Chrome extension** to get this.
+- My computer on Wayland: agents now press most buttons, links and checkboxes without moving your mouse or taking the focus from your window. Your mouse still moves when an agent clicks a spot on the screen, drags, scrolls or types.
+- Agents can upload files in your Chrome tab: ask one in the side panel to put a video, picture or document on the open page. A card shows the file's path, its size and the site, and nothing is sent until you press **Allow**; each upload asks again. The file must be on the computer your ZumiBot server runs on, up to 200 MB. Download the extension again from **Settings**, **Chrome extension** to use it.
+- Ask about selected text: select text on a page beside Chrome's side panel, and a chip such as **x.com · 10 characters selected** appears above the message box. It goes with your next message as a quote. Click the chip to see the text, or **✕** to leave it out. Nothing leaves the browser before you press Send. Download the extension once more in **Settings**, **Chrome extension** to get this.
+- Choose the folder in Chrome's side panel: after you pick an agent for a new chat, pick any folder your chats have used before, or a fresh one. The agent's last folder is at the top.
+- The top of **Routines** and **Workflows** has one **+** button, with **New routine** or **New workflow** and **New section** in its menu. The column titles now show in full instead of being cut.
+- Fixed: on Wayland, an agent's click on a button or field it had picked by name could land in the wrong place unless the window was in the screen's corner.
+- Fixed: starting a new chat with Zumi Bot from Chrome's side panel could fail with a message about the folder.
+- Fixed: in a narrow window such as Chrome's side panel, the time-left label could break into stacked words beside a long thought. It now stays on one line.
+
 ## v0.9.2 — 2026-12-26
 
 - My computer on Wayland: agents can use your screen on GNOME 45 to 49 after you set up the GNOME helper. GNOME asks before the first click or key, and you still approve each action in ZumiBot. Your pointer stays visible and stays where the agent leaves it. The helper also lets any program running as you take screenshots and switch windows without asking, so read the setup steps in the docs first.

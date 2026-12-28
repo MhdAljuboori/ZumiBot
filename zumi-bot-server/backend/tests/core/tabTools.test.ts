@@ -1,6 +1,6 @@
 import type { TabObservation, TabResult } from '@zumibot/shared/webTab'
 import { describe, expect, it } from 'vitest'
-import { TAB_PAGE_HEAD, tabAnswer, tabRowResult } from '../../src/core/webtab/tabTools'
+import { TAB_PAGE_HEAD, tabAnswer, tabRowResult, tabToolCommand } from '../../src/core/webtab/tabTools'
 
 const SECRET = 'hunter2-very-secret'
 const none = { values: [SECRET], cards: [] }
@@ -51,4 +51,13 @@ it('stores every step of a call, and nothing of the page', () => {
   expect(tabRowResult(tabAnswer(steps, r, none).text, false)).toBe('Typed in "Phone".\nClicked "Save".\nWaited.')
   expect(tabRowResult(tabAnswer({ op: 'observe' }, { ok: true, page: page() }, none).text, false)).toBe('Read the page.')
   expect(tabRowResult('Balance 12345', false)).toBe('Tab command completed.')
+})
+
+it('says which tab was opened, and stores that much', () => {
+  const r: TabResult = { ok: true, done: [{ op: 'open', label: 'tab 2: example.com' }], page: page() }
+  const a = tabAnswer({ op: 'open', url: 'https://example.com/?q=1' }, r, none)
+  expect(a.text).toMatch(/^Opened "tab 2: example\.com"\.\nPage content/)
+  expect(tabRowResult(a.text, false)).toBe('Opened "tab 2: example.com".')
+  expect(tabToolCommand('tab_link', { ref: 'kqz1' })).toBeNull()
+  expect(tabToolCommand('tab_open', { ref: 'kqz1' })).toEqual({ op: 'open', ref: 'kqz1' })
 })

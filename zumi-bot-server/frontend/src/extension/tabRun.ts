@@ -2,15 +2,19 @@ import type { ShellMessage } from '@zumibot/shared/webPanel'
 import {
   TAB_COMMAND_MS,
   TAB_STEPS_MS,
+  openTarget,
+  TAB_UPLOAD_MS,
   parseTabResult,
-  type TabCommand,
+  siteOrigins,
   type TabDone,
   type TabFailure,
   type TabObservation,
   type TabOffer,
   type TabResult,
-  type TabStep
+  type TabStep,
+  type TabWire
 } from '@zumibot/shared/webTab'
+import { serverPattern } from '../state/webPick'
 import { settled, tabOrigin, type Settle } from '../state/tabPage'
 import type { TabPage } from './tab'
 
@@ -22,9 +26,11 @@ interface Use {
   origin: string
   agent: string
   port: chrome.Port | null
+  /** Aborted when the use ends, so a file under way stops too. */
+  over: AbortController
 }
 type Over = 'stopped' | 'closed' | 'moved'
-type Asked = Pick<TabPage, 'observe' | 'act' | 'scroll' | 'quiet' | 'has'>
+type Asked = Pick<TabPage, 'observe' | 'act' | 'link' | 'scroll' | 'quiet' | 'has' | 'canUpload' | 'part' | 'attach'>
 /** The page did not answer in time: a dialog of its own is open, most often. */
 class Waiting extends Error {}
 /** The next step's element was there already, so only what the last one set off has to pass. */
@@ -32,6 +38,8 @@ const BETWEEN: Settle = { quiet: 120, first: 200, cap: 1500 }
 const AFTER: Settle = { quiet: 300, first: 700, cap: 3000 }
 /** A button a form enables, or a menu that is closing, gets this long within one call. */
 const RETRY_MS = 1500
+/** One message to the page holds this much of a file. Divisible by 3, so its base64 has no padding in the middle. */
+const PART_BYTES = 3 * 1024 * 1024
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 async function inPage<T, A extends unknown[] = []>(
@@ -50,14 +58,27 @@ async function inPage<T, A extends unknown[] = []>(
   }
 }
 
+const base64 = (part: Blob): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => resolve((r.result as string).split(',', 2)[1] ?? '')
+    r.onerror = () => reject(new Error('unreadable'))
+    r.readAsDataURL(part)
+  })
+
 export class TabRun {
   private readonly keys = new Map<string, { tabId: number; origin: string }>()
   private readonly uses = new Map<string, Use>()
   /** One thing at a time per key: showing the outline again after a load must not cross a command. */
   private readonly tails = new Map<string, Promise<unknown>>()
+  /** Tabs being opened: gone from here, one that comes later is not used. */
+  private readonly opening = new Set<string>()
+  /** Chrome's own question for a site, while it is open. */
+  private asked: Promise<unknown> = Promise.resolve()
   constructor(
     private readonly server: string,
-    private readonly tell: (m: ShellMessage) => void
+    private readonly tell: (m: ShellMessage) => void,
+    private readonly file: (ticket: string, signal: AbortSignal) => Promise<Blob | null>
   ) {}
 
   /** The tab as the page may offer it, or null where Chrome lets us in no more (or never did). */
@@ -76,12 +97,73 @@ export class TabRun {
     if (!k) return this.tell({ type: 'tab-ended', key, code: 'closed' })
     const old = this.uses.get(key)
     if (old) old.agent = agent
-    else this.uses.set(key, { ...k, agent, port: null })
+    else this.uses.set(key, { ...k, agent, port: null, over: new AbortController() })
     void this.queue(key, (use) => this.attach(key, use)).catch(() => undefined)
   }
 
-  run(key: string, id: string, command: TabCommand): void {
-    void this.queue(key, (use) => this.command(key, use, command))
+  /** Called in the message of the click on Allow: Chrome asks only then. A site allowed before is not asked for again. */
+  access(origin: string): void {
+    this.asked = chrome.permissions.request({ origins: siteOrigins(origin).map(serverPattern) }).catch(() => false)
+  }
+  open(key: string, id: string, url: string, agent: string, windowId: number): void {
+    this.opening.add(key)
+    this.answer(
+      key,
+      id,
+      this.opened(key, url, agent, windowId).finally(() => this.opening.delete(key))
+    )
+  }
+  private async opened(key: string, url: string, agent: string, windowId: number): Promise<TabResult> {
+    const no = (code: TabFailure): TabResult => ({ ok: false, code })
+    const origin = tabOrigin(openTarget(url)?.href, this.server)
+    if (!origin) return no('address')
+    await this.asked
+    if (!(await chrome.permissions.contains({ origins: [serverPattern(origin)] }))) return no('access')
+    if (!this.opening.has(key)) return no('ended')
+    const { id: tabId } = await chrome.tabs.create({ url, windowId, active: true })
+    if (tabId === undefined) return no('load')
+    const end = Date.now() + 2 * TAB_COMMAND_MS
+    let at: string | null = null
+    for (;;) {
+      const tab = await chrome.tabs.get(tabId).catch(() => null)
+      if (!tab) return no('closed')
+      if (!this.opening.has(key)) return no('ended')
+      at = tabOrigin(tab.url, this.server)
+      const late = Date.now() > end
+      if ((tab.status !== 'loading' && !tab.pendingUrl) || late) {
+        // Nothing came at all.
+        if (late && (!tab.url || tab.url === 'about:blank')) return no('load')
+        break
+      }
+      await sleep(100)
+    }
+    // Sent on to a site the user did not allow, such as a sign-in page of another.
+    if (!at || !siteOrigins(origin).includes(at)) return no('moved')
+    this.keys.set(key, { tabId, origin: at })
+    this.uses.set(key, { tabId, origin: at, agent, port: null, over: new AbortController() })
+    const r = await this.queue(key, async (use): Promise<TabResult> => {
+      try {
+        await this.attach(key, use)
+      } catch (e) {
+        // Chrome's own error page lets nobody in.
+        if (e instanceof Waiting) throw e
+        return no('load')
+      }
+      const after = await this.settle(key, use, AFTER)
+      return typeof after === 'string' ? no(after) : this.command(key, use, { op: 'observe' })
+    })
+    return r ?? no('ended')
+  }
+
+  run(key: string, id: string, command: TabWire): void {
+    this.answer(
+      key,
+      id,
+      this.queue(key, (use) => this.command(key, use, command))
+    )
+  }
+  private answer(key: string, id: string, work: Promise<TabResult | undefined>): void {
+    void work
       .catch((e): TabResult => ({ ok: false, code: e instanceof Waiting ? 'waiting' : 'unavailable' }))
       .then((r) => {
         const result = parseTabResult(r ?? { ok: false, code: 'ended' }) ?? { ok: false, code: 'unavailable' }
@@ -92,14 +174,17 @@ export class TabRun {
   }
 
   end(key: string): void {
+    this.opening.delete(key)
     const use = this.uses.get(key)
     if (!use) return
     this.uses.delete(key)
+    use.over.abort()
     // The page's script takes the outline away when the port closes; asked as well, for a page that never got the port.
     use.port?.disconnect()
     void inPage({ target: { tabId: use.tabId }, func: () => globalThis.__zumibotTab?.hide() }).catch(() => undefined)
   }
   endAll(): void {
+    this.opening.clear()
     for (const key of [...this.uses.keys()]) this.end(key)
   }
 
@@ -207,12 +292,34 @@ export class TabRun {
       if (Date.now() > end) return navigated
     }
   }
+  /** Fetches the files and hands them to the page in parts; the field gets them only once all are there. */
+  private async give(
+    key: string,
+    use: Use,
+    c: Extract<TabWire, { op: 'attach' }>
+  ): Promise<{ label?: string } | { code: TabFailure } | null> {
+    const signal = AbortSignal.any([use.over.signal, AbortSignal.timeout(TAB_UPLOAD_MS)])
+    const lost = (): { code: TabFailure } => ({ code: this.uses.get(key) === use ? 'fileLost' : 'ended' })
+    for (const [i, f] of c.files.entries()) {
+      const blob = await this.file(f.ticket, signal).catch(() => undefined)
+      if (blob === null) return { code: 'fileChanged' }
+      if (!blob || blob.size !== f.size) return lost()
+      for (let at = 0; at === 0 || at < blob.size; at += PART_BYTES) {
+        const data = await base64(blob.slice(at, at + PART_BYTES)).catch(() => null)
+        if (data === null || signal.aborted) return lost()
+        // The page went away: its copy of the parts is gone with it.
+        if (!(await this.ask(use, 'part', { file: i, first: at === 0, data }))) return lost()
+      }
+    }
+    return this.ask(use, 'attach', { ref: c.ref, files: c.files.map(({ name, mime, size }) => ({ name, mime, size })) })
+  }
   private async step(
     key: string,
     use: Use,
-    c: TabStep | { op: 'back' },
+    c: TabStep | { op: 'back' } | Extract<TabWire, { op: 'attach' }>,
     retry: boolean
   ): Promise<{ label?: string } | { code: TabFailure } | null> {
+    if (c.op === 'attach') return this.give(key, use, c)
     if (c.op === 'scroll') return this.ask(use, 'scroll', c.deltaY)
     if (c.op === 'back') {
       // Only where the page before is of the same site: Chrome lists no other.
@@ -239,13 +346,21 @@ export class TabRun {
     }
   }
 
-  private async command(key: string, use: Use, c: TabCommand): Promise<TabResult> {
+  private async command(key: string, use: Use, c: TabWire): Promise<TabResult> {
     const began = Date.now()
     await this.loaded(use)
     const before = await this.left(use)
     if (before) return { ok: false, code: before }
     await this.attach(key, use)
     if (this.uses.get(key) !== use) return { ok: false, code: 'ended' }
+    if (c.op === 'link') {
+      const r = await this.ask(use, 'link', c.ref)
+      return !r ? { ok: false, code: 'stale' } : 'code' in r ? { ok: false, code: r.code } : { ok: true, link: r.link }
+    }
+    if (c.op === 'canUpload') {
+      const r = await this.ask(use, 'canUpload', { ref: c.ref, count: c.count })
+      return !r ? { ok: false, code: 'stale' } : 'code' in r ? { ok: false, code: r.code } : { ok: true }
+    }
     const steps = c.op === 'observe' ? [] : c.op === 'steps' ? c.steps : [c]
     const done: TabDone[] = []
     let navigated = false
@@ -262,7 +377,8 @@ export class TabRun {
           code = r.code
           break
         }
-        done.push({ op: s.op, ...(r?.label === undefined ? {} : { label: r.label }) })
+        if (s.op === 'attach') done.push(...s.files.map((f): TabDone => ({ op: 'upload', label: f.name })))
+        else done.push({ op: s.op, ...(r?.label === undefined ? {} : { label: r.label }) })
         const after = await this.settle(key, use, i === steps.length - 1 ? AFTER : BETWEEN)
         if (typeof after === 'string') return { ok: false, code: after, ...told() }
         navigated = after

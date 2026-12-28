@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PANEL_PAGE, panelMessage, type ShellMessage } from '@zumibot/shared/webPanel'
 import { parseWebPickCode } from '@zumibot/shared/webPick'
-import { WebPickCallError, openPanel, pairWith, unpair, type WebPickServer } from '../net/webPick'
+import { WebPickCallError, openPanel, pairWith, unpair, type WebPickServer, tabFile } from '../net/webPick'
 import { armFor, browserName, clickPicks, newerShell, serverPattern, type DraftPick, type PagePick } from '../state/webPick'
 import { shoot } from './capture'
+import { SelectWatch } from './selectWatch'
 import { TabRun } from './tabRun'
 
 const CLICK_ICON = "Click the ZumiBot button in Chrome's toolbar to pick on this tab."
@@ -56,8 +57,8 @@ function Pair({ onPaired }: { onPaired: (s: WebPickServer) => void }) {
       <p className="wp-hint">In ZumiBot open Settings, then Chrome extension, and press Make a code. Paste the code here.</p>
       <p className="wp-hint">
         Connected, this browser can read your chats, write in them and approve what your agents ask for, until you disconnect it. Of the
-        sites you visit, only elements you click are sent, with your message. An agent can also use the tab beside the panel, but only after
-        you allow it for that message.
+        sites you visit, only elements you click and text you select are sent, with your message. An agent can also use the tab beside the
+        panel and open new ones, but only after you allow it for that message.
       </p>
       <label className="wp-field">
         Pair code
@@ -134,13 +135,15 @@ function Shell({ server, onGone }: { server: WebPickServer; onGone: (why: string
     },
     [server]
   )
-  const tabs = useMemo(() => new TabRun(server.origin, tell), [server, tell])
+  const tabs = useMemo(() => new TabRun(server.origin, tell, (ticket, signal) => tabFile(server, ticket, signal)), [server, tell])
+  const selected = useMemo(() => new SelectWatch(tell), [tell])
   const offerHere = useCallback(async (): Promise<void> => {
     const [tab] = await chrome.tabs.query({ active: true, windowId: windowId.current })
     const offer = tab?.id === undefined ? null : await tabs.offer(tab.id)
     offered.current = offer ? tab!.id! : null
     tell({ type: 'tab', offer })
-  }, [tabs, tell])
+    selected.watch(offered.current)
+  }, [tabs, tell, selected])
   const fail = useCallback(
     (e: unknown): void => {
       const err = e instanceof WebPickCallError ? e : new WebPickCallError('refused', errorText(e))
@@ -220,18 +223,23 @@ function Shell({ server, onGone }: { server: WebPickServer; onGone: (why: string
         const waiting = queue.current ?? []
         queue.current = null
         waiting.forEach(tell)
+        tell({ type: 'tab-opens' })
         // A page that loaded anew holds no use, and knows no tab.
         tabs.endAll()
+        selected.again()
+        tell({ type: 'uploads' })
         void offerHere()
       } else if (m?.type === 'pick') void pickHere()
       else if (m?.type === 'cancel') cancel()
       else if (m?.type === 'tab-begin') tabs.begin(m.key, m.agent)
+      else if (m?.type === 'tab-access') tabs.access(m.origin)
+      else if (m?.type === 'tab-open') tabs.open(m.key, m.id, m.url, m.agent, windowId.current)
       else if (m?.type === 'tab-run') tabs.run(m.key, m.id, m.command)
       else if (m?.type === 'tab-end') tabs.end(m.key)
     }
     window.addEventListener('message', listen)
     return () => window.removeEventListener('message', listen)
-  }, [server, open, tell, fail, pickHere, cancel, tabs, offerHere])
+  }, [server, open, tell, fail, pickHere, cancel, tabs, selected, offerHere])
   // The tab beside the panel, as it changes. Chrome shows its address only where a click on the toolbar button let us in.
   useEffect(() => {
     const activated = (e: { windowId: number }): void => {
@@ -250,8 +258,9 @@ function Shell({ server, onGone }: { server: WebPickServer; onGone: (why: string
       chrome.tabs.onUpdated.removeListener(updated)
       chrome.tabs.onRemoved.removeListener(removed)
       tabs.endAll()
+      selected.stop()
     }
-  }, [tabs, offerHere])
+  }, [tabs, selected, offerHere])
   // The toolbar button or the shortcut: left by the background script. Either lets us into the tab; clickPicks says when it picks.
   useEffect(() => {
     let off = false
@@ -331,16 +340,15 @@ export function Panel() {
   useEffect(() => {
     void chrome.storage.local.get('server').then((s) => setServer((s.server as WebPickServer | undefined) ?? null))
   }, [])
-  const gone = useCallback(
-    (reason: string | null): void => {
-      void chrome.storage.local.remove('server')
-      // The reach to that server goes with the pairing.
-      if (server) void chrome.permissions.remove({ origins: [serverPattern(server.origin)] }).catch(() => undefined)
-      setWhy(reason)
-      setServer(null)
-    },
-    [server]
-  )
+  const gone = useCallback((reason: string | null): void => {
+    void chrome.storage.local.remove('server')
+    // The reach to that server goes with the pairing, and so do the sites agents were let open.
+    void chrome.permissions.getAll().then(({ origins = [] }) => {
+      for (const o of origins) chrome.permissions.remove({ origins: [o] }).catch(() => undefined)
+    })
+    setWhy(reason)
+    setServer(null)
+  }, [])
   if (server === undefined) return null
   if (server) return <Shell server={server} onGone={gone} />
   return (

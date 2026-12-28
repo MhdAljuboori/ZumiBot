@@ -289,6 +289,11 @@ export function createPortalHands(o: { file: string; spawn?: typeof spawn; idleM
         async request(command, signal) {
           signal = AbortSignal.any([signal, lifetime.signal])
           if (signal.aborted || closed) return CANCELLED
+          // Only names the window for later keys, so it needs no share: a click without the pointer opened none.
+          if (command.op === 'focus') {
+            last = command.window
+            return OK
+          }
           if (!child?.open) return NOT_SHARED
           clearIdle()
           const reply = await child.send({ ...command, last }, signal)

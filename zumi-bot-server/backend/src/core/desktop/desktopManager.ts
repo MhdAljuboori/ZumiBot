@@ -20,7 +20,7 @@ import { BrowserHandoffs } from '../browser/browserHandoffs'
 import { BrowserLeases, BrowserQueueTimeout, browserTimers, type BrowserTimers } from '../browser/browserLeases'
 import type { BrowserProfile, BrowserProfileStore } from '../browser/profileStore'
 import { DesktopObservations } from './desktopObservation'
-import { boundDesktopResult, cuaPlan, inCapture, POINTER_TOOL, shapeResult, type CuaCall } from './desktopTools'
+import { boundDesktopResult, cuaPlan, inCapture, needsPointer, POINTER_TOOL, shapeResult, type CuaCall } from './desktopTools'
 import { DesktopLaunchCleanupError, DesktopUnavailableError, type CuaResult, type DesktopAdapter, type DesktopInstance } from './types'
 
 export interface DesktopViewer {
@@ -125,6 +125,8 @@ export const BATCH_STEP_MS = 150
 const ACTION_OPS = new Set<DesktopCommand['op']>(['click', 'drag', 'scroll', 'move', 'type', 'key', 'launch', 'focus'])
 const UNAVAILABLE = 'Desktop unavailable on this server'
 const NOT_STARTED = 'The desktop could not be started'
+// Whether a step needs the pointer does not depend on where it lands.
+const HOST_ANY_SIZE = { width: Infinity, height: Infinity }
 // Pointer actions on the user's screen; each is aimed at the window under its point, looked up right before.
 const HOST_AIMED = ['click', 'drag', 'scroll', 'type'] as const
 const CURSOR_ACTION: Partial<Record<DesktopCommand['op'], DesktopCursor['action']>> = {
@@ -605,9 +607,14 @@ export class DesktopManager {
           const ended = instance.sharesEnded?.() ?? 0
           if (!atStart.has(entry.id)) atStart.set(entry.id, ended)
           else if (atStart.get(entry.id) !== ended) denied.add(entry.id)
+          // Clicks that need no pointer need no permission for it, but a user who refused or ended the share said no to them too.
+          const background =
+            !!instance.backgroundClicks && !needsPointer(command, entry.seen.context(HOST_ANY_SIZE, { scale: 1, background: true }))
           const permission = denied.has(entry.id)
             ? this.inputError('permission_denied')
-            : await timed('wait', () => this.prepareInput(instance, combined))
+            : background
+              ? { content: [], isError: false, structuredContent: null }
+              : await timed('wait', () => this.prepareInput(instance, combined))
           if (combined.aborted) return CANCELLED
           if (permission.isError) {
             if (permission.structuredContent?.code === 'permission_denied') denied.add(entry.id)
@@ -678,7 +685,7 @@ export class DesktopManager {
           const size = screen
             ? { width: Math.floor(screen.width / screen.scale), height: Math.floor(screen.height / screen.scale) }
             : { width: this.deps.config.width, height: this.deps.config.height }
-          const context = () => seen.context(size, screen ? { scale: screen.scale } : undefined)
+          const context = () => seen.context(size, screen ? { scale: screen.scale, background: desktop.backgroundClicks } : undefined)
           // One command: look up what it needs, plan it against the context of this moment, run it.
           const act = async (one: DesktopCommand, glideMs?: number): Promise<{ shaped: DesktopResult; outputs: CuaResult[] }> => {
             // On the user's screen windows move all the time: a pointer action is aimed at the top window under it right now.
@@ -886,6 +893,7 @@ export class DesktopManager {
     if (!this.deps.onCursor) return
     let point: { x: number; y: number } | undefined
     for (const c of calls) {
+      if (c.point) point = c.point
       if (c.tool !== POINTER_TOOL) continue
       const a = c.args
       const x = typeof a.toX === 'number' ? a.toX : a.x,

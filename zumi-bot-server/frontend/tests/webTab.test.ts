@@ -31,3 +31,8 @@ it('a waiting card means the agent waits for the user', () => {
   expect(liveState(card('allowed'))).not.toBe('approval')
   expect((card('pending')[0] as ChatItem).type).toBe('tab-request')
 })
+it('says new tabs work only for an extension that said so, across tab changes', () => {
+  const can = tabOffered({ ...noPanelTab, opens: true }, a)
+  expect(tabToSend(can)).toEqual({ ...a, opens: true })
+  expect(tabToSend(tabOffered(can, b))).toEqual({ ...b, opens: true })
+})

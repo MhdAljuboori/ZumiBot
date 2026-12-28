@@ -1427,6 +1427,7 @@ describe('host permission', () => {
     adapter.launch = async (dir: string) => {
       const instance = Object.assign(new FakeDesktop('host', dir), {
         screen: { width: 1024, height: 768, scale: 1 },
+        backgroundClicks: true,
         prepareInput,
         sharesEnded
       })
@@ -1448,6 +1449,49 @@ describe('host permission', () => {
     await vi.advanceTimersByTimeAsync(60000 + ACTION_SETTLE_MS)
     expect(await pending).toMatchObject({ ok: true })
     expect(prepare).toHaveBeenCalledOnce()
+  })
+
+  it('clicks an element without asking for the pointer, and still draws the cursor there', async () => {
+    const prepare = vi.fn(async () => ok({}))
+    let ended = 0
+    hostWithPermission(prepare, () => ended)
+    const cursors: unknown[] = []
+    await manager.close()
+    manager = new DesktopManager({
+      profiles,
+      adapter,
+      config,
+      now: Date.now,
+      newId: (() => {
+        let id = 0
+        return () => `id${++id}`
+      })(),
+      resolveTarget: async (target) => ({ agent: target.agent, ...(await profiles.ensure(target.agent)) }),
+      onHandoff: async () => {},
+      onCursor: (c) => void cursors.push(c)
+    })
+    const o = await owner('a', 'permission', 'chat1')
+    await manager.run(o, { op: 'windows' }, signal())
+    const desktop = adapter.instances.at(-1)!
+    const look = async () => stampOf(await manager.run(o, { op: 'windowState', windowId: WINDOW }, signal()))
+    const click = async (): Promise<DesktopResult> => runAction(o, { op: 'click', stamp: await look(), element: 'e1' })
+    expect(await click()).toMatchObject({ ok: true })
+    expect(prepare).not.toHaveBeenCalled()
+    expect(desktop.tools()).toContain('click')
+    expect(cursors.at(-1)).toMatchObject({ agent: 'a', x: 30, y: 70, action: 'click' })
+    // One step that needs the pointer asks for it before the batch starts.
+    await runAction(o, {
+      op: 'batch',
+      stamp: await look(),
+      steps: [
+        { op: 'click', element: 'e1' },
+        { op: 'key', keys: ['Return'] }
+      ]
+    })
+    expect(prepare).toHaveBeenCalledOnce()
+    // The user took the screen back: a click that needs no pointer is refused as well.
+    ended++
+    expect(await click()).toMatchObject({ ok: false, code: 'permission_denied' })
   })
 
   it('remembers refusal per profile until turn end and keeps permission timeouts retryable', async () => {

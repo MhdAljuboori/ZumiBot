@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { WEB_PICK_BUILD_FILE, WEB_PICK_V, checkWebPickPair, type WebPickOpen } from '@zumibot/shared/webPick'
 import { clientIp } from '../auth/guard'
 import type { Limiter } from '../auth/rateLimit'
+import { TAB_FILE_HEADER } from '@zumibot/shared/webTab'
+import type { TabFiles } from '../core/webtab/tabFiles'
 import type { PanelAccess } from '../core/webpick/panelAccess'
 import type { WebPickStore } from '../core/webpick/webPickStore'
 import { readBody } from './body'
@@ -12,6 +14,8 @@ import { sendJson } from './headers'
 export interface WebPickHandlerDeps {
   store: Pick<WebPickStore, 'redeem' | 'byToken' | 'remove'>
   access: Pick<PanelAccess, 'code'>
+  /** The files a user allowed an agent to put into their tab. */
+  files: Pick<TabFiles, 'serve'>
   /** Its own instance, never the login one. */
   limiter: Limiter
   webDir: string
@@ -61,7 +65,7 @@ export function createWebPickHandler(d: WebPickHandlerDeps): (req: IncomingMessa
   return async (req, res, path) => {
     if (/^https?:/i.test(req.headers.origin ?? '')) return reply(res, 403, { error: 'Bad origin' })
     const route = `${req.method} ${path}`
-    if (!['POST pair', 'POST open', 'POST unpair'].includes(route)) return reply(res, 404, { error: 'Not found' })
+    if (!['POST pair', 'POST open', 'POST unpair', 'GET file'].includes(route)) return reply(res, 404, { error: 'Not found' })
     const pairing = route === 'POST pair'
     const bearer = BEARER.exec(req.headers.authorization ?? '')?.[1]
     if (pairing ? !/^application\/json\b/i.test(req.headers['content-type'] ?? '') : !bearer)
@@ -87,6 +91,10 @@ export function createWebPickHandler(d: WebPickHandlerDeps): (req: IncomingMessa
     if (!browser) {
       d.limiter.fail(ip)
       return reply(res, 401, { error: 'Unauthorized' })
+    }
+    if (route === 'GET file') {
+      if (!(await d.files.serve(req.headers[TAB_FILE_HEADER], res))) reply(res, 410, { error: 'Gone' })
+      return
     }
     if (route === 'POST unpair') {
       await d.store.remove(browser.id)

@@ -223,6 +223,7 @@ import { openChatWindow, popoutBridge, popoutChatId } from './net/popout'
 import { panelPage } from './net/panel'
 import { NOT_IN_PANEL, lastPanelChat, rememberPanelChat } from './state/panel'
 import { usePanelShell } from './usePanelShell'
+import { withSelection } from './state/webSelection'
 import { PanelHeader, PanelHome, PanelSettings } from './components/PanelPage'
 import { canPopOutMission, openChatFromMessage, openFromPopout, popOutMission } from './net/missionWindow'
 import { onBeforeSignedOut } from './net/signedOut'
@@ -1802,13 +1803,15 @@ export default function App() {
   // Only ordinary composers come here; edits, resends and queued tasks keep their plain text path.
   const sendFromComposer = async (
     chatId: string,
-    text: string,
+    typed: string,
     pick?: CommandPick,
     messageId?: string,
     workflowId?: string,
     how?: SendHow
   ): Promise<void> => {
-    const route = routeSend(text)
+    const route = routeSend(typed)
+    // Text selected beside the side panel is part of the message from here on, so Undo, Edit and a failed send keep it.
+    const text = route.kind === 'send' ? withSelection(typed, panelShell.takeSelection()) : typed
     if (route.kind === 'send') {
       const { draftFiles: currentFiles, draftPicks: currentPicks } = chatsStore.getState()
       const files = currentFiles[chatId] ?? emptyDraftFiles
@@ -2266,8 +2269,11 @@ export default function App() {
   useEffect(() => {
     if (panelShell.picking) setPanelSettings(false)
   }, [panelShell.picking])
-  const { tab: shellTab, setTabOff } = panelShell
-  const panelTab = useMemo(() => (panelPage ? { tab: shellTab, setOff: setTabOff } : null), [shellTab, setTabOff])
+  const { tab: shellTab, setTabOff, selection: shellSelection, dropSelection } = panelShell
+  const panelTab = useMemo(
+    () => (panelPage ? { tab: shellTab, setOff: setTabOff, selection: shellSelection, dropSelection } : null),
+    [shellTab, setTabOff, shellSelection, dropSelection]
+  )
   // Chrome's side panel opens on the chat it was left on, once.
   const panelOpened = useRef(!panelPage)
   useEffect(() => {
@@ -2280,15 +2286,6 @@ export default function App() {
   useEffect(() => {
     if (shownPanelChat !== null) rememberPanelChat(shownPanelChat)
   }, [shownPanelChat])
-  const newPanelChat = async (agentName: string): Promise<void> => {
-    try {
-      // The panel has no folder picker: the agent's last folder, else a fresh one.
-      const cwd = await api.app.lastFolder(agentName)
-      await newChat(agentName, cwd === null ? 'none' : { cwd })
-    } catch (e) {
-      report(e)
-    }
-  }
   const [chatGit, reloadChatGit] = useGitStatus(
     !noApp && !panelPage && openChatMeta && chatPanelId(openChatMeta) !== null ? openChatMeta : null
   )
@@ -3692,7 +3689,9 @@ export default function App() {
                           waitingOn={(id) => (approvals[id] ?? 0) > 0}
                           shell={panelShell}
                           onOpen={openChat}
-                          onNew={(name) => void newPanelChat(name)}
+                          lastFolder={api.app.lastFolder}
+                          onNew={(name, cwd) => void newChat(name, cwd === null ? 'none' : { cwd })}
+                          onError={report}
                         />
                       ) : chatsLoaded ? (
                         <PopoutGone />

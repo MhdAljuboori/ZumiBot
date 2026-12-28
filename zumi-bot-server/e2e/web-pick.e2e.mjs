@@ -24,6 +24,27 @@ const run = promisify(execFile)
 const tid = (id) => `[data-testid="${id}"]`
 const shots = process.env.ZUMIBOT_E2E_SHOTS
 
+// One call as the owner, from the app's own page.
+const rpc = (page, method, ...args) =>
+  page.evaluate(
+    async ({ method, args }) => {
+      const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws`)
+      await new Promise((res, rej) => ((ws.onopen = res), (ws.onerror = () => rej(new Error('the socket did not open')))))
+      try {
+        return await new Promise((res, rej) => {
+          ws.onmessage = (e) => {
+            const m = JSON.parse(e.data)
+            if (m.id === 1) m.ok ? res(m.value) : rej(new Error(m.error))
+          }
+          ws.send(JSON.stringify({ id: 1, method, args }))
+        })
+      } finally {
+        ws.close()
+      }
+    },
+    { method, args }
+  )
+
 let h = null
 let ctx = null
 let site = null
@@ -255,6 +276,41 @@ async function main() {
   await cards.locator(tid('draft-pick-remove')).click()
   await until('an empty box', async () => (await cards.count()) === 0)
   ok('a pick made on the list goes into the next chat')
+
+  // The folder of a new chat: those the owner's chats used, and nothing else.
+  const used = join(tmp, 'used-folder')
+  await mkdir(used)
+  await rpc(app, 'chats:create', AGENT, used)
+  // The folder of the chat open in the panel, as the server has it.
+  const openFolder = async () => {
+    const id = await panel
+      .frames()
+      .find((f) => f.url().startsWith(h.origin))
+      .evaluate(() => localStorage.getItem('zumibot-panel-chat'))
+    return (await rpc(app, 'chats:list')).find((c) => c.id === id)?.cwd ?? ''
+  }
+  const folderRow = view.locator(`${tid('panel-folder')}[data-cwd="${used}"]`)
+  const toFolders = async () => {
+    await view.locator(tid('panel-back')).click()
+    await view.locator(tid('panel-new')).click()
+    await view.locator(`${tid('panel-agent')}[data-agent="${AGENT}"]`).click()
+    await view.locator(tid('panel-folders')).waitFor({ timeout: T })
+  }
+  await toFolders()
+  await view.locator(tid('panel-folder-fresh')).click()
+  await until('a chat in a fresh folder', async () => (await openFolder()).includes('/zumibot/cache/'))
+  // Last, so the chat that stays open is the newest: the steps below click the first row.
+  await toFolders()
+  assert((await folderRow.textContent()).includes('Last used'), "the agent's last folder is not marked")
+  assert((await view.locator(tid('panel-folder')).count()) === 1, 'the panel offers a folder no chat was started in')
+  if (shots) await panel.screenshot({ path: join(shots, 'folders.png') })
+  await view.locator(tid('panel-search')).fill('nowhere')
+  await until('no folder found', async () => (await folderRow.count()) === 0)
+  await view.locator(tid('panel-folder-back')).click()
+  await view.locator(`${tid('panel-agent')}[data-agent="${AGENT}"]`).click()
+  await folderRow.click()
+  await until('a chat in that folder', async () => (await openFolder()) === used)
+  ok('a new chat starts in a folder used before, or a fresh one')
 
   await pick('#pay', 1)
   assert(page.url().includes('/account'), 'the click followed the link')

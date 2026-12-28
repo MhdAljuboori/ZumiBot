@@ -6,6 +6,7 @@
 // holds the host access the click would grant, and the panel is a tab beside the page, so the page is kept in front.
 // ZUMIBOT_E2E_CHROMIUM=<path> uses another Chromium; ZUMIBOT_E2E_SHOTS=<dir> keeps screenshots.
 import { execFile } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -51,11 +52,12 @@ const settings = (elsewhere) => `<!doctype html><meta charset="utf-8"><title>My 
 <label>Phone <input id="phone" type="tel" value="+964 770 000 0000"></label>
 <label>Password <input id="pw" type="password" value="${PASSWORD}"></label>
 <label>Language <select id="lang"><option value="en">English</option><option value="ar">Arabic</option></select></label>
+<label for="photo">Choose a photo</label><input id="photo" type="file" accept="image/*,video/*" multiple style="display:none">
 <p>Recovery key <span id="key">${DOTS}</span></p>
 <button id="save">Save</button><button id="delete">Delete account</button>
 <button id="next">Next</button><ul><li><span id="row">Row 1</span> <button id="open">Open</button></li></ul><button id="more">More</button><div id="late"></div>
 <div id="box"></div><p id="said"></p>
-<a href="/profile">Profile</a> <a href="${elsewhere}">Partner site</a>
+<a href="/profile">Profile</a> <a href="${elsewhere}">Partner site</a> <a href="${elsewhere}" target="_blank" id="help">Help</a>
 <script src="/s.js"></script>`
 const CSS = `body{margin:20px;font:16px sans-serif;background:#fff;color:#111}label{display:block;margin:10px 0}#key{-webkit-text-security:disc}`
 const JS = `const phone=document.querySelector('#phone');let state=phone.value
@@ -65,6 +67,8 @@ Object.defineProperty(phone,'value',{configurable:true,get(){return own.get.call
 phone.addEventListener('input',()=>{const v=own.get.call(phone);if(v!==tracked){tracked=v;state=v}})
 document.querySelector('#save').onclick=()=>fetch('/save',{method:'POST',body:JSON.stringify({phone:state,lang:document.querySelector('#lang').value})})
 document.querySelector('#delete').onclick=()=>{if(confirm('Delete your account?'))fetch('/delete',{method:'POST'})}
+document.querySelector('#photo').addEventListener('change',async(e)=>{const out=[];for(const f of e.target.files){const h=await crypto.subtle.digest('SHA-256',await f.arrayBuffer());out.push({name:f.name,type:f.type,size:f.size,sha:Array.from(new Uint8Array(h),(b)=>b.toString(16).padStart(2,'0')).join('')})}
+await fetch('/photo',{method:'POST',body:JSON.stringify(out)})})
 let row=1;document.querySelector('#next').onclick=()=>{document.querySelector('#row').textContent='Row '+(++row)}
 document.querySelector('#open').onclick=()=>fetch('/open',{method:'POST',body:String(row)})
 document.querySelector('#more').onclick=()=>{const l=document.querySelector('#late');l.innerHTML='<div class="spinner">Loading</div>';setTimeout(()=>{l.innerHTML='<button>Loaded late</button>'},1200)}
@@ -405,9 +409,172 @@ async function main() {
   await outlined(false)
   ok('a confirm box waits for the user')
 
+  // 7b. A new tab: for a link to one and for an address, with a card for each new site, and back to the first tab.
+  const tabsOn = (url) => ctx.pages().filter((p) => p.url().startsWith(url)).length
+  const mine = tabsOn(site.url)
+  // Chrome's own question cannot be answered here (the test's manifest holds the access), so what is checked is that it is asked
+  // in the click: without that Chrome refuses the extension.
+  await panel.evaluate(() => {
+    const ask = chrome.permissions.request.bind(chrome.permissions)
+    globalThis.asked = []
+    chrome.permissions.request = (o) => (globalThis.asked.push({ active: navigator.userActivation.isActive, ...o }), ask(o))
+  })
+  const tabs = await send([
+    { op: 'observe' },
+    { op: 'click', name: 'Help' },
+    { op: 'open', name: 'Help' },
+    { op: 'observe' },
+    { op: 'use', tab: 1 },
+    { op: 'open', url: `${other.url}/again?q=1` },
+    { op: 'open', url: 'http://example.com/' }
+  ])
+  await allow(8)
+  await tabs.at(2)
+  const opens = await card(9)
+  assert((await opens.textContent()).includes(`open a new tab: ${other.host}`), await opens.textContent())
+  assert(tabsOn(other.url) === 0, 'a tab was opened before Allow')
+  if (shots) await panel.screenshot({ path: join(shots, 'open-card.png') })
+  await panel.bringToFront()
+  await opens.locator(tid('tab-allow')).click()
+  const went = await tabs.done()
+  const asked = await panel.evaluate(() => globalThis.asked)
+  assert(asked.length === 1 && asked[0].active && asked[0].origins.join() === 'http://127.0.0.1/*', JSON.stringify(asked))
+  assert(went[1].isError && went[1].text.includes('Call tab_open'), went[1].text)
+  assert(
+    !went[2].isError && went[2].text.startsWith(`Opened "tab 2: ${other.host}".`) && went[2].text.includes('Partner page'),
+    went[2].text
+  )
+  assert(went[3].text.includes('Partner page') && went[4].text.includes(BALANCE), JSON.stringify(went.slice(3, 5)))
+  assert(!went[5].isError && went[5].text.startsWith(`Opened "tab 3: ${other.host}".`), went[5].text)
+  assert(went[6].isError && went[6].text.includes('Only https'), went[6].text)
+  assert((await cards.count()) === 9, 'a site was asked for twice')
+  assert(tabsOn(other.url) === 2 && tabsOn(site.url) === mine, 'the wrong tabs are open')
+  for (const p of ctx.pages()) if (p.url().startsWith(other.url)) await p.close()
+  await page.bringToFront()
+  await chipOn(site.host)
+  await outlined(false)
+  ok('new tabs open after one Allow a site, and the agent works in them and goes back')
+
+  // 7c. A file goes to the page's own hidden field, after a card of its own.
+  const clip = join(tmp, 'clip.mp4')
+  const small = join(tmp, 'note.png')
+  const bytes = randomBytes(7 * 1024 * 1024 + 1)
+  await writeFile(clip, bytes)
+  await writeFile(small, 'png')
+  const upload = await send([
+    { op: 'observe' },
+    { op: 'upload', name: 'Save', paths: [clip] },
+    { op: 'upload', name: 'Choose a photo', paths: [clip] },
+    { op: 'upload', name: 'Choose a photo', paths: [clip, small] }
+  ])
+  await allow(10)
+  const ask = await card(11)
+  const words = await ask.textContent()
+  assert(words.includes(clip) && words.includes('7.0 MB') && words.includes(site.host), `the card does not say what goes where: ${words}`)
+  if (shots) {
+    await panel.bringToFront()
+    await panel.screenshot({ path: join(shots, 'upload-card.png') })
+    await page.bringToFront()
+  }
+  await press(ask.locator(tid('tab-deny')))
+  await card(12)
+  assert(!site.posts.some((p) => p.path === '/photo'), 'a file was sent before Allow')
+  await allow(12)
+  const put = await upload.done()
+  assert(put[0].text.includes('file "Choose a photo" = "No file chosen. Takes image/*,video/*, several files."'), put[0].text)
+  assert(put[1].isError && put[1].text.startsWith('This is no field'), put[1].text)
+  assert(put[2].isError && put[2].text.includes('did not allow this upload'), put[2].text)
+  assert(!put[3].isError && put[3].text.startsWith('Attached "clip.mp4".\nAttached "note.png".\nPage content'), put[3].text)
+  const photo = JSON.parse((await until('the file at the site', () => site.posts.find((p) => p.path === '/photo'))).body)
+  assert(
+    photo.length === 2 &&
+      photo[0].type === 'video/mp4' &&
+      photo[0].sha === createHash('sha256').update(bytes).digest('hex') &&
+      photo[1].name === 'note.png',
+    JSON.stringify(photo)
+  )
+  ok('each upload asks with path, size and site, and the page gets the files whole')
+
+  // 7d. Text the user selects waits as a chip, leaves the browser at Send only, and goes once.
+  const selChip = view.locator(tid('selection-chip'))
+  const selected = (want) =>
+    until(`the selection chip: ${want}`, async () =>
+      want === null ? (await selChip.count()) === 0 : (await selChip.textContent({ timeout: 500 }).catch(() => '')).includes(want)
+    )
+  const selectNode = (css) => page.evaluate((c) => getSelection().selectAllChildren(document.querySelector(c)), css)
+  await page.goto(`${site.url}/account?session=TOKEN_URL`)
+  await chipOn(site.host)
+  await page.evaluate(() => (document.querySelector('#said').textContent = 'Words worth asking about'))
+  await page.locator('#said').click({ clickCount: 3 })
+  await selected(`${site.host} · 24 characters selected`)
+  await press(view.locator(tid('selection-open')))
+  assert((await view.locator(tid('selection-text')).textContent()) === 'Words worth asking about', 'the chip does not show what is sent')
+  if (shots) {
+    await panel.bringToFront()
+    await panel.screenshot({ path: join(shots, 'selection.png') })
+    await page.bringToFront()
+  }
+  assert(!frames.some((f) => f.includes('Words worth')), 'the selection left the browser before Send')
+  await press(view.locator(tid('selection-remove')))
+  await selected(null)
+  await selectNode('h1')
+  await selected('11 characters selected')
+  await page.evaluate(() => getSelection().removeAllRanges())
+  await selected(null)
+  ok('selected text shows as a chip, and goes with ✕ or the selection')
+
+  await selectNode('#key')
+  await new Promise((r) => setTimeout(r, 700))
+  assert((await selChip.count()) === 0, 'text drawn as dots was offered')
+  await page.evaluate(() => {
+    document.querySelector('#key').remove()
+    getSelection().selectAllChildren(document.body)
+  })
+  await selected('characters selected')
+  const all = await view
+    .locator(tid('selection-text'))
+    .textContent({ timeout: 500 })
+    .catch(async () => {
+      await press(view.locator(tid('selection-open')))
+      return view.locator(tid('selection-text')).textContent()
+    })
+  assert(all.includes('My settings') && !all.includes(PASSWORD) && !all.includes('770 000'), `field values were read: ${all}`)
+  ok('dots and what is typed in fields are never part of it')
+
+  await selectNode('#said')
+  await selected('24 characters selected')
+  await (await send([])).done()
+  await selected(null)
+  const sentFrame = frames.find((f) => f.includes('Words worth'))
+  assert(
+    sentFrame?.includes(`From ${site.url}/account:\\n> Words worth asking about`) && !sentFrame.includes('TOKEN_URL'),
+    `the message has no quote: ${sentFrame}`
+  )
+  const away = await ctx.newPage()
+  await away.goto(`${other.url}/away`)
+  await chipOn(other.host)
+  await away.evaluate(() => getSelection().selectAllChildren(document.querySelector('h1')))
+  await selected(`${other.host} · 12 characters selected`)
+  await away.close()
+  await page.bringToFront()
+  await chipOn(site.host)
+  await new Promise((r) => setTimeout(r, 700))
+  assert((await selChip.count()) === 0, 'a sent selection came back with its tab')
+  await selectNode('h1')
+  await selected('11 characters selected')
+  await page.goto(`${site.url}/profile`)
+  await selected(null)
+  await selectNode('h1')
+  await selected('12 characters selected')
+  await page.evaluate(() => getSelection().removeAllRanges())
+  await selected(null)
+  await page.goto(`${site.url}/account`)
+  await chipOn(site.host)
+  ok('it goes with one message as a quote, and follows the tab and its pages')
+
   // 8. The panel closed mid-use: the outline goes.
   const eighth = await send([{ op: 'observe' }, { op: 'wait', ms: 5000 }])
-  await allow(8)
+  await allow(13)
   await eighth.at(1)
   await outlined(true)
   await panel.close()
@@ -423,7 +590,7 @@ async function main() {
 const timer = setTimeout(() => {
   console.error('E2E TIMEOUT')
   void stop().finally(() => process.exit(1))
-}, 110_000)
+}, 130_000)
 try {
   await main()
   console.log(`PASS web-tab.e2e (${((Date.now() - t0) / 1000).toFixed(1)}s)`)

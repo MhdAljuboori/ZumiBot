@@ -88,6 +88,8 @@ export function redactInput(
 ): { input: unknown; inputCut: number | null } {
   let v: unknown
   if (tool === FILL_TOOL) v = fillRow ? fillRow(input) : {}
+  // Which files an agent asked to send to a site is what an audit is for.
+  else if (tool === `${TAB_PREFIX}tab_upload`) v = { paths: (input as { paths?: unknown } | null)?.paths ?? null }
   else if (tool.startsWith(BROWSER_PREFIX) || tool.startsWith(TAB_PREFIX)) v = {}
   else v = hideTypedText(tool, input)
   v = walkStrings(scrubValue(v, scrub), maskSecretShapes)

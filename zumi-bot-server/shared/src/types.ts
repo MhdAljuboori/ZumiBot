@@ -880,7 +880,8 @@ export interface ZumiBotApi {
     result(id: string, result: import('./webTab').TabResult): Promise<boolean>
     ended(key: string, code: 'stopped' | 'closed' | 'moved'): Promise<void>
     onBegin(cb: (e: { key: string; agent: string }) => void): () => void
-    onCommand(cb: (e: { key: string; id: string; command: import('./webTab').TabCommand }) => void): () => void
+    onCommand(cb: (e: { key: string; id: string; command: import('./webTab').TabWire }) => void): () => void
+    onOpen(cb: (e: { key: string; id: string; url: string; agent: string }) => void): () => void
     onEnd(cb: (e: { key: string }) => void): () => void
   }
   /** Send (a value) or Cancel (null) on a terminal input card; false = nothing was waiting. The value is never stored. */
