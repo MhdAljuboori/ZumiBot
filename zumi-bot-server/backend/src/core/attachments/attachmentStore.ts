@@ -52,7 +52,7 @@ export class AttachmentStore implements ChatFiles {
     return join(this.root, chatId, a.id, a.name)
   }
 
-  async stagePath(path: string): Promise<StageResult> {
+  async stagePath(path: string, o?: { inline?: boolean }): Promise<StageResult> {
     const name = basename(path) || 'file'
     try {
       const st = await fs.stat(path)
@@ -66,6 +66,7 @@ export class AttachmentStore implements ChatFiles {
         await fs.mkdir(dir, { recursive: true })
         await fs.copyFile(path, dest)
         const attachment = await this.describe(id, name, dest, st.size)
+        if (o?.inline === false) attachment.kind = 'file'
         this.staged.set(id, attachment)
         return { ok: true, attachment }
       } catch (err) {
@@ -172,10 +173,12 @@ export class AttachmentStore implements ChatFiles {
     if (!ID_RE.test(chatId) || !ID_RE.test(id)) return null
     const dir = join(this.root, chatId, id)
     try {
+      // A stored attachment must not turn a download or automation into a symlink read.
+      if (!(await fs.lstat(join(this.root, chatId))).isDirectory() || !(await fs.lstat(dir)).isDirectory()) return null
       const [name] = await fs.readdir(dir)
       if (!name) return null
       const file = join(dir, name)
-      return (await isFile(file)) ? file : null
+      return (await fs.lstat(file)).isFile() ? file : null
     } catch {
       return null
     }
@@ -204,6 +207,24 @@ export class AttachmentStore implements ChatFiles {
     if (!ID_RE.test(chatId)) return
     for (const id of ids) {
       if (ID_RE.test(id)) await fs.rm(join(this.root, chatId, id), { recursive: true, force: true })
+    }
+  }
+
+  async record(key: string, id: string): Promise<Attachment | null> {
+    const path = await this.chatFile(key, id)
+    if (!path) return null
+    const stat = await fs.stat(path)
+    return this.describe(id, basename(path), path, stat.size)
+  }
+
+  async keys(): Promise<string[]> {
+    try {
+      return (await fs.readdir(this.root, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory() && entry.name !== '.staged')
+        .map((entry) => entry.name)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
     }
   }
 

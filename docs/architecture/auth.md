@@ -22,3 +22,5 @@ code goes to stdout, are in [Install and first-run setup](install.md).
 Error messages name the env var, never its value. Secrets never go into logs, URLs or error messages.
 
 **The Chrome extension** ([Chrome extension](chrome-extension.md)) does not use a session: `/api/webpick/` runs before the gate and takes only its own bearer token, and the side panel it frames has its own cookie (`cb_panel`) and socket with a short list of methods, never `/ws`. Logging out everywhere or changing the password does not end a pairing; Settings, Chrome extension, Remove does.
+
+**Glance widget credentials.** VPS-only `GET /api/glance` precedes the session gate but accepts only its own bearer token. Cookies and query tokens grant nothing. Web Origin is refused before limiter accounting; there is no CORS, and tokens open no other routes. Separate failure and per-token limits protect it. Log out everywhere does not revoke these credentials; Settings › Phone widget does. `/glance` returns after sign-in. See [Glance](glance.md).

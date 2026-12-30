@@ -520,7 +520,7 @@ const json = (v: unknown): Buffer => Buffer.from(JSON.stringify(v, null, 2) + '\
 export async function buildPack(
   src: PackSources,
   req: ExportRequest
-): Promise<{ pack: Pack; files: PackFile[]; homeHits: string[]; keys: ExportPreview['keys'] }> {
+): Promise<{ pack: Pack; files: PackFile[]; homeHits: string[]; omitted?: string[]; keys: ExportPreview['keys'] }> {
   const ctx = await context(src, req.agent)
   const a = await analyse(ctx)
 
@@ -658,5 +658,17 @@ export async function buildPack(
   // The importer's own parse: a pack it would refuse is never handed out.
   const pack = assemblePack(new Map(files.map((f) => [f.name, f.data])))
   if ('error' in pack) throw new PackError(pack.error)
-  return { pack, files, homeHits: hits, keys: [...offered].map(([env, k]) => ({ env, agents: k.agents, source: k.source })) }
+  const omitted = [
+    ...routineList.flatMap((r) => (r.files ?? []).map((a) => `${r.name}: ${a.name}`)),
+    ...workflowFiles.flatMap(({ w }) =>
+      w.steps.flatMap((s) => ('files' in s ? (s.files ?? []).map((a) => `${w.name} · ${s.name}: ${a.name}`) : []))
+    )
+  ]
+  return {
+    pack,
+    files,
+    homeHits: hits,
+    ...(omitted.length ? { omitted } : {}),
+    keys: [...offered].map(([env, k]) => ({ env, agents: k.agents, source: k.source }))
+  }
 }

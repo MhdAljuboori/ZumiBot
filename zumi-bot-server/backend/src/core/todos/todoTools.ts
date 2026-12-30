@@ -27,6 +27,7 @@ import {
 import { REMINDER_TEXT_MAX } from '@zumibot/shared/reminders'
 
 export type TodoCall =
+  | { op: 'hand_over_files'; paths: string[] }
   | { op: 'list' }
   | { op: 'add'; items: { text: string; group?: string | null; description?: string; parentId?: string }[] }
   | { op: 'check'; ids: string[]; done: boolean }
@@ -311,6 +312,17 @@ export const todoTools = [
         card_id: idSchema
       }
     }
+  },
+  {
+    name: 'hand_over_files',
+    description:
+      "Hand finished files to the workflow's next step. Only in a workflow step's turn. Only files you hand over reach the next step: name the final ones, not drafts. Calling again with the same path replaces it.",
+    inputSchema: {
+      type: 'object' as const,
+      properties: { paths: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 } },
+      required: ['paths'],
+      additionalProperties: false
+    }
   }
 ]
 
@@ -341,6 +353,16 @@ function ids(value: unknown): string[] {
 export function parseTodoCall(name: string, args: unknown): TodoCall {
   if (!record(args)) throw bad('arguments must be an object')
   switch (name) {
+    case 'hand_over_files':
+      if (
+        !exact(args, ['paths']) ||
+        !Array.isArray(args.paths) ||
+        args.paths.length < 1 ||
+        args.paths.length > 10 ||
+        !args.paths.every((p) => typeof p === 'string' && p.length > 0)
+      )
+        throw bad('paths must contain 1 to 10 file paths')
+      return { op: 'hand_over_files', paths: args.paths as string[] }
     case 'list':
       if (!exact(args, [])) throw bad('list takes no arguments')
       return { op: 'list' }

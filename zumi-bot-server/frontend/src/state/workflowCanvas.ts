@@ -289,11 +289,11 @@ export function moveItems(w: WorkflowInput, moves: { id: string; x: number; y: n
 export function rewriteHandles(step: Step, map: Map<string, string>): Step {
   if (map.size === 0) return step
   // Same shape as the engine's placeholder.
-  const re = /\{\{(\s*)steps\.([^.\s}]+)\.output(\s*)\}\}/g
+  const re = /\{\{(\s*)steps\.([^.\s}]+)\.(output|files)(\s*)\}\}/g
   const rewrite = (text: string): string =>
-    text.replace(re, (m, a: string, h: string, b: string) => {
+    text.replace(re, (m, a: string, h: string, field: string, b: string) => {
       const to = map.get(h)
-      return to === undefined ? m : `{{${a}steps.${to}.output${b}}}`
+      return to === undefined ? m : `{{${a}steps.${to}.${field}${b}}}`
     })
   // Every text field, so a new template field is covered without a list to keep in step.
   const out: Record<string, unknown> = { ...step }

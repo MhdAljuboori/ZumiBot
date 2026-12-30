@@ -1,6 +1,9 @@
 import type { ChannelService } from '../../core/channels/channelService'
 import type { ChannelStore } from '../../core/channels/channelStore'
+import type { AutoArchiveDays } from '@zumibot/shared/autoArchive'
+import type { ChatMeta } from '@zumibot/shared/types'
 import type { UiPrefs } from '@zumibot/shared/uiPrefs'
+import type { AutoArchiver } from '../../core/archive/autoArchiver'
 import type { ChannelPlatform } from '@zumibot/shared/channels'
 import type { CoachActions } from '../../core/coach/coachActions'
 import type { EmbedAdmin } from '../../core/embeds/embedAdmin'
@@ -109,6 +112,8 @@ import type { Diagnostics } from '../../core/diagnostics/diagnostics'
 import type { SpendCaps } from '../../core/caps/spendCaps'
 import type { NightShift } from '../../core/nightShift/nightShift'
 import type { IsolationService } from '../../core/isolation/isolationService'
+import type { GlanceService } from '../../core/glance/glanceService'
+import type { GlanceTokens } from '../../core/glance/glanceTokens'
 import type { WebPickStore } from '../../core/webpick/webPickStore'
 import type { PeerStore } from '../../core/peers/peerStore'
 import type { PeerClient } from '../../core/peers/peerClient'
@@ -127,7 +132,23 @@ export interface BoardWork {
   attemptSets: AttemptSets
 }
 
+/** An archive the sweep makes: `allow` judges the chat inside the store's queued step, right before the write. */
+export interface AutoArchive {
+  days: AutoArchiveDays
+  allow(cur: ChatMeta): boolean
+}
+/** By hand it throws for a running or missing chat; for the sweep it answers null when nothing was archived. */
+export interface ArchiveChat {
+  (id: string): Promise<ChatMeta>
+  (id: string, auto: AutoArchive): Promise<ChatMeta | null>
+}
+
 export interface HandlerDeps {
+  /** Called once by `createHandlers` with the one archive path, for auto-archive's sweep. */
+  archiver?(archive: ArchiveChat): void
+  /** Auto-archive's sweep and count (`core/archive/autoArchiver.ts`). */
+  autoArchive: Pick<AutoArchiver, 'count' | 'changed'>
+  autoArchiveChanged(days: AutoArchiveDays): void
   /** Called once by `createHandlers`, right after the TaskCards and AttemptSets exist. */
   boardWork?(w: BoardWork): void
   /** Freezes the picked elements a message sends (`chats:send`'s eighth argument); the Changes panel's cards, Re-shoot and Pick again. */
@@ -405,6 +426,8 @@ export interface HandlerDeps {
   }
   /** Settings › Chrome extension (`webpick:*`). `origin`: the address a pair code carries. Absent: the methods refuse. */
   webPick?: { store: Pick<WebPickStore, 'view' | 'code' | 'remove'>; origin(): string }
+  /** The Glance numbers (`glance:*`). `store`: the phone widgets' tokens, null in Local mode. Absent: the methods refuse. */
+  glance?: { service: Pick<GlanceService, 'snapshot'>; store: Pick<GlanceTokens, 'view' | 'create' | 'remove'> | null }
   /** Moving a chat to a paired server and back. Absent: the methods refuse with a fixed sentence. */
   teleport?: Pick<TeleportService, 'options' | 'check' | 'move' | 'bringBack' | 'cancel' | 'unlock'>
   /** A card's first-use approval, answered from its chat card. */

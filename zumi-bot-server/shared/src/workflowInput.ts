@@ -1,3 +1,4 @@
+import { parseFiles } from './automationFiles'
 import { BROWSER_WAIT_MAX, BROWSER_WAIT_MIN, RECORDING_STEPS_MAX, parseBrowserAction } from './browserRecording'
 import { leadingCommand, type CommandPick } from './commands'
 import { JEV_CONDITION_MAX } from './jev'
@@ -9,6 +10,7 @@ import { concurrencyKey } from './workflowForEach'
 import { HEADER_NAME_MAX, HEADER_VALUE_MAX, URL_MAX } from './workflowHttp'
 import {
   FAILING_KINDS,
+  FILE_KINDS,
   GROUPS_MAX,
   NAME_MAX,
   GROUP_DESCRIPTION_MAX,
@@ -185,7 +187,16 @@ export function parseStep(v: unknown): Step {
   // Only where a step can fail by itself; anywhere else the key is dropped, not refused.
   if (x.onFailure !== undefined && x.onFailure !== null && x.onFailure !== 'branch') fail()
   const onFailure = x.onFailure === 'branch' && FAILING_KINDS.includes(kind) ? { onFailure: 'branch' as const } : {}
-  const base = { id: id(x.id), handle, name: text(x.name, NAME_MAX), x: num(x.x), y: num(x.y), ...onFailure }
+  const files = FILE_KINDS.includes(kind) ? parseFiles(x.files) : []
+  const base = {
+    ...(files.length ? { files } : {}),
+    id: id(x.id),
+    handle,
+    name: text(x.name, NAME_MAX),
+    x: num(x.x),
+    y: num(x.y),
+    ...onFailure
+  }
   switch (kind) {
     case 'trigger':
       return { ...base, kind: 'trigger' }

@@ -17,8 +17,12 @@ export function refsOf(atts: readonly Attachment[] | undefined, pathOf: PathOf):
 
 export function withNote(text: string, refs: readonly FileRef[]): string {
   if (refs.length === 0) return text
+  // A file's name must not end the block. Only its own tag is escaped, so any other path stays one the agent can open.
+  const clean = (value: string): string => value.replace(/[\r\n\u2028\u2029]/g, ' ').replace(/<(?=\s*\/?\s*attachments)/gi, '&lt;')
   const lines = refs.map(
-    (r) => (r.image ? `- ${r.name} (image, attached below): ${r.path}` : `- ${r.name}: ${r.path}`) + (r.id ? ` [file ID: ${r.id}]` : '')
+    (r) =>
+      (r.image ? `- ${clean(r.name)} (image, attached below): ${clean(r.path)}` : `- ${clean(r.name)}: ${clean(r.path)}`) +
+      (r.id ? ` [file ID: ${r.id}]` : '')
   )
   const note = `<attachments>\n${lines.join('\n')}\n</attachments>`
   return text === '' ? note : `${text}\n\n${note}`

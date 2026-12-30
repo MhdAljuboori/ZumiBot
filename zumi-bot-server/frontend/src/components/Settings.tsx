@@ -12,6 +12,7 @@ import { keepWarmLabel, mobileDevice, settingsLabel } from '../state/settings'
 import { itemPath, searchableItems, searchSettings, type SettingsItem } from '../state/settingsSearch'
 import { HistoryButtons } from './HistoryButtons'
 import type { EditorHandle } from './AgentEditor'
+import { AutoArchiveSettings } from './AutoArchiveSettings'
 import { BackupSettings } from './BackupSettings'
 import { ChannelsSettings } from './ChannelsSettings'
 import { PeersSettings } from './PeersSettings'
@@ -20,6 +21,7 @@ import { ConnectorsSettings } from './ConnectorsSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { ExtensionsSettings } from './ExtensionsSettings'
 import { IslandSettings } from './IslandSettings'
+import { GlanceSettings } from './GlanceSettings'
 import { ChromeSettings } from './ChromeSettings'
 import { InvitesSettings } from './InvitesSettings'
 import { JevSettings } from './JevSettings'
@@ -55,6 +57,7 @@ const ICONS: Record<SettingsSection, MenuIconName> = {
   channels: 'messagePlus',
   peers: 'globe',
   chrome: 'cursor',
+  widget: 'chart',
   invites: 'users',
   website: 'browser',
   voice: 'mic',
@@ -454,6 +457,7 @@ function GeneralSettings(p: {
         </label>
       </div>
       <RememberingSettings onOpenChat={p.onOpenChat} />
+      <AutoArchiveSettings />
       <TerminalSettings />
       {p.vps && <EditorHostSetting />}
       {/* Folded: prompt-cache economics mean nothing on a first visit, and the defaults suit most people. */}
@@ -846,6 +850,7 @@ export function SettingsPage(p: PageProps) {
         {p.section === 'channels' && <ChannelsSettings agents={p.agents} />}
         {p.section === 'peers' && <PeersSettings agents={p.agents} />}
         {p.section === 'chrome' && <ChromeSettings />}
+        {p.section === 'widget' && p.vps && <GlanceSettings />}
         {p.section === 'invites' && <InvitesSettings />}
         {p.section === 'website' && <WebsiteSettings agents={p.agents} />}
         {p.section === 'audit' && <AuditLogSettings chatTitle={p.chatTitle} onOpenItem={p.onOpenItem} />}

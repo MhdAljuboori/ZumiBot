@@ -2,6 +2,20 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.9.4 — 2026-12-30
+
+- Routines take images and files: choose **Attach files** under the prompt, paste or drop, and the agent gets them on every run.
+- Workflow steps take images and files too: on a step for every run, in the **Run workflow** dialog or with `/run-workflow` for one run, or from another step. An agent hands on the files it finished, and the next step gets them. The run shows each step's **Files in** and **Files handed on**. Save an agent with a list of tools once in the editor so it can hand files on.
+- LLM and Condition steps can read images, up to 10 a step.
+- Fixed: the **Dev server is running.** card with **Open** and **Make public…** vanished right after an agent offered it. It now stays in the chat above the reply, in single chats and rooms.
+- Fixed: an agent limited to a list of tools could not offer that card. Save the agent once in the editor to give it the tool.
+- Auto-archive quiet chats: choose 7, 14, 30 or 90 days in **Settings › General**, and chats and rooms nobody wrote in or opened for that long move to **Archived** by themselves. It is off until you turn it on, and it tells you how many chats would go before it starts. Nothing is deleted. Pinned and unread chats stay, and so does any chat that still waits on something or has uncommitted changes. The Archived list says which chats were archived automatically.
+- **Glance**: see how many agents are running, how many items wait for you and what you spent today, without opening a chat. Open it from the command palette or at `/glance`; it lists what has waited longest, and each row opens where you answer it.
+- Phone widget: put the same three numbers on your home screen. **Settings**, **Phone widget** makes a read-only token and gives a script for the Scriptable app on iPhone; Android widget apps can read them too.
+- The installed app's icon shows how many items wait for you, on phones and browsers that support it.
+- The Inbox also lists vault, screen, Chrome tab and terminal input requests, with a link to the chat where you answer.
+- Fixed: on phones, the buttons under a reply and its send time now stay on one row instead of wrapping onto a second line.
+
 ## v0.9.3 — 2026-12-28
 
 - Agents can open new tabs from Chrome's side panel: ask for something on another site, or behind a link that opens a new tab, and press **Allow** on the card that names the site. The first time for a site, Chrome asks too. The agent works in the new tab with your sign-in and can go back to the first one, until its reply ends. Download the extension once more in **Settings**, **Chrome extension** to get this.

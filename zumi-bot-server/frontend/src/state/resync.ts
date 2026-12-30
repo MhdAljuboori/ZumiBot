@@ -28,6 +28,7 @@ export const isNotConnected = (e: unknown): boolean => (e instanceof Error ? e.m
 export const pendingFromItems = (items: readonly ChatItem[]): number =>
   items.filter((i) => (i.type === 'approval' && i.status === 'pending') || (i.type === 'browser-action' && i.handoff.status === 'pending'))
     .length +
+  items.filter((i) => i.type === 'tab-request' && i.request.status === 'pending').length +
   vaultPending(items) +
   screenPending(items).length +
   inputPending(items).length +

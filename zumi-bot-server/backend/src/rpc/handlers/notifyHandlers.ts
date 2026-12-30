@@ -141,12 +141,14 @@ export function createNotifyHandlers(d: NotifyHandlerDeps): ConnHandlers {
     },
 
     // Never creates a record: a device the server forgot must go through enable, which asks the user again.
-    'notify:refresh': async (c, id, subscription) => {
+    'notify:refresh': async (c, id, subscription, badge) => {
       const dev = deviceId(id)
       const sub = subscription === null || subscription === undefined ? null : checked(subscription)
       const now = d.now()
       const rec = await d.store.patch(dev, (r) => {
         const next: DeviceRecord = { ...r, lastSeenAt: now }
+        if (badge === true) next.badge = true
+        else delete next.badge
         if (r.push) {
           // Signing in again rebinds the device to the new session and ends the pause.
           next.push = { ...r.push, sessionKey: c.sessionKey, paused: false }

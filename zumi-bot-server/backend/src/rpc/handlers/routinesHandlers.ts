@@ -1,3 +1,5 @@
+import { AutomationFiles } from '../../core/attachments/automationFiles'
+import { routineFilesKey } from '@zumibot/shared/automationFiles'
 import { randomUUID } from 'node:crypto'
 import { copyTitle } from '@zumibot/shared/copyTitle'
 import { parseRoutineInput } from '../../core/routines/routineInput'
@@ -13,6 +15,7 @@ import { newSecret, VERSION_NOT_FOUND } from './context'
 
 export type RoutinesHandlerDeps = Pick<
   HandlerDeps,
+  | 'attachments'
   | 'hookUrl'
   | 'listSections'
   | 'remembering'
@@ -31,6 +34,7 @@ export function createRoutinesHandlers(d: RoutinesHandlerDeps, ctx: Pick<Handler
   const routineEdit =
     d.routineEditing ??
     routineEditing({
+      files: d.attachments ? new AutomationFiles(d.attachments) : undefined,
       store: routineStore,
       scheduler: { rearm: () => d.scheduler.rearm() },
       changed: () => d.routinesChanged(),
@@ -87,6 +91,16 @@ export function createRoutinesHandlers(d: RoutinesHandlerDeps, ctx: Pick<Handler
       if (!copy) {
         if (latest) await routineStore.dropHook(copyId)
         throw new Error(NOT_FOUND)
+      }
+      try {
+        if (copy.files?.length) {
+          if (!d.attachments) throw new Error('File storage is unavailable')
+          await new AutomationFiles(d.attachments).copy(routineFilesKey(sourceId), routineFilesKey(copyId), copy.files)
+        }
+      } catch (error) {
+        await routineStore.remove(copyId)
+        await d.attachments?.removeChat(routineFilesKey(copyId))
+        throw error
       }
       if (latest) await routineStore.clearDraft(copyId)
       await d.listSections.copied('routines', sourceId, copyId)

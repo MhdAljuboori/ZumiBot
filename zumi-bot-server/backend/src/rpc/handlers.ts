@@ -23,6 +23,7 @@ import { createExtensionsHandlers } from './handlers/extensionsHandlers'
 import { createLineageHandlers } from './handlers/lineageHandlers'
 import { createFilesHandlers } from './handlers/filesHandlers'
 import { createFsHandlers } from './handlers/fsHandlers'
+import { createGlanceHandlers } from './handlers/glanceHandlers'
 import { createGithubHandlers } from './handlers/githubHandlers'
 import { createInboxHandlers } from './handlers/inboxHandlers'
 import { createInvitesHandlers } from './handlers/invitesHandlers'
@@ -134,6 +135,7 @@ export function createHandlers(d: HandlerDeps): Handlers {
     createUsageHandlers(d),
     createVaultHandlers(d),
     createVoiceHandlers(d),
+    createGlanceHandlers(d),
     createWebPickHandlers(d),
     createWelcomeHandlers(d),
     createWhiteboardHandlers(d),

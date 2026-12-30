@@ -69,6 +69,7 @@ export const SETTINGS_ITEMS: Record<SettingsSection, Entry[]> = {
     { label: 'Autoskill', group: 'Replies', keywords: 'repeated requests skill command' },
     { label: 'Remember loose ends', keywords: 'remembering open questions threads' },
     { label: 'Weekly budget', keywords: 'remembering spend cost loose ends', or: ['Remember loose ends'] },
+    { label: 'Auto-archive quiet chats', group: 'Chats', keywords: 'archived automatic old inactive sidebar days clean up' },
     { label: 'Terminal in chats and rooms', group: 'Terminal', keywords: 'shell console' },
     { label: 'SSH host', group: 'Open in VS Code', keywords: 'editor remote vscode', only: 'vps' },
     { label: 'Keep rooms warm', group: 'Advanced', keywords: 'prompt cache tokens' },
@@ -128,6 +129,12 @@ export const SETTINGS_ITEMS: Record<SettingsSection, Entry[]> = {
     { label: 'Get the extension', testId: 'chrome-download', keywords: 'download install zip unpacked side panel' },
     { label: 'Connect a browser', testId: 'chrome-pair', keywords: 'pair code' },
     { label: 'Connected browsers', keywords: 'remove revoke disconnect', or: ['Connect a browser'] }
+  ],
+  widget: [
+    { label: 'Make a token', testId: 'widget-name', keywords: 'glance phone home screen access', only: 'vps' },
+    { label: 'Scriptable script', testId: 'widget-script', keywords: 'iphone ios widget copy', only: 'vps' },
+    { label: 'Android', keywords: 'widget endpoint header', only: 'vps' },
+    { label: 'Tokens', keywords: 'revoke remove lost phone', only: 'vps' }
   ],
   invites: [{ label: 'Revoke all', testId: 'invites-revoke-all', keywords: 'remove guests links' }],
   website: [{ label: 'Add a website', testId: 'embed-new', keywords: 'embed chat bubble script tag' }],

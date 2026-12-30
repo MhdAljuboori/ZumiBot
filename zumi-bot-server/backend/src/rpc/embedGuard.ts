@@ -175,6 +175,7 @@ export const EMBED_ALLOWED: ReadonlySet<string> = new Set([
 
 /** Areas where no method takes a chat id. A new area must be put here or in CHAT_ARG/NO_CHAT_METHODS (the test fails until it is). */
 export const NO_CHAT_AREAS: ReadonlySet<string> = new Set([
+  'glance',
   'agents',
   'app',
   'approvals',

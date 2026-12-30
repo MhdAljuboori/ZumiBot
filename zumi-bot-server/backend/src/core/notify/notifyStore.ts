@@ -14,6 +14,7 @@ export interface PushBinding {
   paused: boolean
 }
 export interface DeviceRecord {
+  badge?: true // its active worker knows the payload's `waiting` key; an older one refuses the whole payload
   id: string
   channel: NotifyChannel
   label: string

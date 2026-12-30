@@ -22,7 +22,7 @@ import { INVALID_WORKFLOW, parseWorkflowInput } from './workflowInput'
 import type { Step, StepRule, TriggerFilter, Workflow, WorkflowInput, WorkflowTrigger } from './workflows'
 
 export type PortableWorkflow = Omit<WorkflowInput, 'id' | 'enabled'> & { packId: string }
-export type PortableRoutine = Omit<RoutineInput, 'id' | 'enabled' | 'quiet' | 'endsAt'> & { packId: string } // a pack never carries a quiet watch
+export type PortableRoutine = Omit<RoutineInput, 'id' | 'enabled' | 'quiet' | 'endsAt' | 'files'> & { packId: string } // a pack never carries a quiet watch
 
 /** What the exporter's server knows that the stored workflows and routines only name by id. */
 export interface PortableLookup {
@@ -92,7 +92,10 @@ export class PortableBuilder {
       for (const s of w.steps) {
         const out = this.step(s)
         if ('error' in out) return out
-        steps.push(out.step)
+        if ('files' in out.step) {
+          const { files: _files, ...rest } = out.step
+          steps.push(rest)
+        } else steps.push(out.step)
       }
       return {
         packId,
@@ -564,9 +567,10 @@ export function parsePortableWorkflow(v: unknown): PortableWorkflow {
   const { packId, steps, ...rest } = v
   const lent = (steps as unknown[]).map((s) => {
     if (!isObj(s)) return s
-    if (s.kind === 'http') return { ...s, key: lend(s.key, 'httpKey') }
-    if (s.kind === 'chat') return { ...s, chat: lend(s.chat, 'chat') }
-    return s
+    const { files: _files, ...clean } = s
+    if (clean.kind === 'http') return { ...clean, key: lend(clean.key, 'httpKey') }
+    if (clean.kind === 'chat') return { ...clean, chat: lend(clean.chat, 'chat') }
+    return clean
   })
   const { id: _id, enabled: _enabled, ...input } = parseWorkflowInput({ ...rest, steps: lent, id: null, enabled: false })
   return {

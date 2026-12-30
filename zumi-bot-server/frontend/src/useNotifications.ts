@@ -3,7 +3,7 @@ import type { ZumiBotApi } from '@zumibot/shared/types'
 import { setFaviconBadge } from './faviconBadge'
 import { myDeviceId, shellOf } from './net/notifyDevice'
 import { openChatBus } from './net/openChatBus'
-import { closeTags, currentSubscription, registerWorker, shownNotifications, unsubscribe } from './net/push'
+import { workerBadge, closeTags, currentSubscription, registerWorker, shownNotifications, unsubscribe } from './net/push'
 import { playTone } from './net/waitSound'
 import { loadWaitSound, risenChats, toneFor } from './state/waitSound'
 import { DICTATION_INPUT_EVENT } from './useDictation'
@@ -237,7 +237,7 @@ export function useNotifications({
       reg.current = r
       const sub = await currentSubscription(r)
       // Never enable from here: a device removed elsewhere stays removed, so its leftover subscription goes.
-      const { known } = await api.notify.refresh(id, sub)
+      const { known } = await api.notify.refresh(id, sub, await workerBadge(r))
       if (!known && sub) await unsubscribe(r)
       await closeStale()
     }
@@ -253,6 +253,10 @@ export function useNotifications({
     const onVisibility = (): void => {
       if (document.visibilityState === 'visible') closeStale().catch(quiet)
     }
+    const onController = (): void => {
+      void start().catch(quiet)
+    }
+    navigator.serviceWorker?.addEventListener('controllerchange', onController)
     document.addEventListener('visibilitychange', onVisibility)
     const offClear = api.notify.onClear(({ chatId, waitingOnly, tag }) => {
       // A workflow run's notification has no chat: closed by its tag (a shell older than closeNotificationTag keeps it).
@@ -287,6 +291,7 @@ export function useNotifications({
       alive = false
       offStatus()
       offClear()
+      navigator.serviceWorker?.removeEventListener('controllerchange', onController)
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [api, presenceOnly])

@@ -115,10 +115,10 @@ export class PackService {
     const status = this.src.vault.status()
     const vaultUnchecked = status === 'keyMissing' || status === 'keyMismatch'
     try {
-      const { pack, homeHits, keys } = await buildPack(this.src, req)
+      const { pack, homeHits, keys, omitted } = await buildPack(this.src, req)
       // No local state: nothing clashes on the exporter's own machine, so the review is the pack alone.
       const { token: _token, local: _local, defaults: _defaults, ...review } = reviewOf(pack, EMPTY_LOCAL, '')
-      return { review, homeHits, keys, vaultUnchecked, error: null }
+      return { review, homeHits, keys, ...(omitted?.length ? { omitted } : {}), vaultUnchecked, error: null }
     } catch (err) {
       if (!(err instanceof PackError)) throw err
       return {

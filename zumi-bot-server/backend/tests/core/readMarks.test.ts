@@ -271,6 +271,28 @@ describe('ReadMarks', () => {
       expect(pushes).toEqual([])
     })
 
+    it('an open of a read chat moves seenAt to the open, so its quiet time starts again', async () => {
+      const c = await store.create('a', '/a')
+      const day = 86_400_000
+      await store.patchInPlace(c.id, () => ({ replyAt: 400, seenAt: 400 }))
+      const m = marks()
+      now = 10 * day
+      await m.opened(c.id, 9 * day)
+      expect((await store.get(c.id))!).toMatchObject({ seenAt: 9 * day, updatedAt: c.updatedAt })
+      expect(pushes).toHaveLength(1)
+      // The same page reports again (a refocus): its open time wobbles by the socket's delay, and nothing is written.
+      await m.opened(c.id, 9 * day + 300)
+      await m.opened(c.id, 8 * day)
+      expect((await store.get(c.id))!.seenAt).toBe(9 * day)
+      expect(pushes).toHaveLength(1)
+    })
+
+    it('an open of a chat never replied in counts too', async () => {
+      const c = await store.create('a', '/a')
+      await marks().opened(c.id, 5_000_000)
+      expect((await store.get(c.id))!.seenAt).toBe(5_000_000)
+    })
+
     it('an open never leaves it unread when the mark is ahead of the clock', async () => {
       const c = await store.create('a', '/a')
       await store.patchInPlace(c.id, () => ({ mark: { at: 900, from: 100 }, replyAt: 950 }))

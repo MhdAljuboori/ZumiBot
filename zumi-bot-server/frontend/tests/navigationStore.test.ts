@@ -87,6 +87,7 @@ describe('createInitialNavigationState (every route)', () => {
         inboxFilter: 'all',
         inboxOpenFilter: null,
         voicePage: null,
+        glancePage: false,
         missionPage: null,
         jump: null,
         shortcutSheet: false,

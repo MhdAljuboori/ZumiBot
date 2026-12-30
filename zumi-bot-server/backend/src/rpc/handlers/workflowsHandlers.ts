@@ -1,3 +1,6 @@
+import { AutomationFiles } from '../../core/attachments/automationFiles'
+import { workflowFilesKey } from '@zumibot/shared/automationFiles'
+import { definitionFiles } from '../../core/workflows/workflowFiles'
 import { chatSource, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import { copyTitle } from '@zumibot/shared/copyTitle'
@@ -22,6 +25,7 @@ import { newSecret, VERSION_NOT_FOUND } from './context'
 
 export type WorkflowsHandlerDeps = Pick<
   HandlerDeps,
+  | 'attachments'
   | 'chats'
   | 'checkMail'
   | 'hookUrl'
@@ -37,6 +41,18 @@ export type WorkflowsHandlerDeps = Pick<
 
 const APPROVAL_NOTE_MAX = 2_000
 
+function inputFileIds(v: unknown): string[] {
+  if (v === undefined || v === null) return []
+  if (
+    !Array.isArray(v) ||
+    v.length > 10 ||
+    new Set(v).size !== v.length ||
+    v.some((id: unknown) => typeof id !== 'string' || !/^[A-Za-z0-9-]+$/.test(id))
+  )
+    throw new TypeError('At most 10 unique file ids are allowed')
+  return v as string[]
+}
+
 const TEST_INPUT_MAX = 4 * OUTPUT_MAX // a step's input may join the outputs of several steps
 
 /** The workflows:* RPC methods: workflows, their runs, triggers and saved versions. */
@@ -46,6 +62,7 @@ export function createWorkflowsHandlers(d: WorkflowsHandlerDeps, ctx: Pick<Handl
   const workflowEdit =
     d.workflowEditing ??
     workflowEditing({
+      files: new AutomationFiles(d.attachments),
       store: workflowStore,
       runner: workflowRunner,
       scheduler: { rearm: () => d.workflowScheduler.rearm() },
@@ -91,36 +108,42 @@ export function createWorkflowsHandlers(d: WorkflowsHandlerDeps, ctx: Pick<Handl
       if (!source) throw new Error(WORKFLOW_NOT_FOUND)
       const copyId = randomUUID()
       const now = Date.now()
-      // Never the source's URL or secret: the copy gets a hook of its own, holding the source's latest call, so its
-      // {{trigger.…}} fields and a run by hand work as they did. A draft until the copy exists, as for a save.
-      const latest = source.trigger.kind === 'webhook' ? ((await workflowStore.hooks.hook(sourceId))?.latest ?? null) : null
-      if (latest) await workflowStore.hooks.putHook({ id: copyId, secret: newSecret(), latest, draftAt: now })
-      // Read fresh from the file, so nothing is shared with the source. Runs are not copied.
-      // A copy is the user's own workflow: never a watch, and no end date.
-      const copy = await workflowStore.copy(sourceId, ({ watch: _watch, endsAt: _ends, ...w }, all) => ({
-        ...w,
-        id: copyId,
-        name: copyTitle(
-          w.name,
-          all.map((x) => x.name),
-          WORKFLOW_NAME_MAX,
-          'Workflow'
-        ),
-        // Off, so a schedule or webhook never fires twice; turning it on checks its problems as usual.
-        enabled: false,
-        nextRunAt: null,
-        trigger: w.trigger.kind === 'webhook' ? { ...w.trigger, sample: latest } : w.trigger,
-        createdAt: now,
-        updatedAt: now
-      }))
-      if (!copy) {
-        if (latest) await workflowStore.hooks.dropHook(copyId)
-        throw new Error(WORKFLOW_NOT_FOUND)
+      const files = new AutomationFiles(d.attachments)
+      try {
+        // Copy bytes first: no workflow is visible until every file is there.
+        await files.copy(workflowFilesKey(sourceId), workflowFilesKey(copyId), definitionFiles(source.steps))
+        // Never the source's URL or secret: the copy gets a hook of its own, holding the source's latest call, so its
+        // {{trigger.…}} fields and a run by hand work as they did. A draft until the copy exists, as for a save.
+        const latest = source.trigger.kind === 'webhook' ? ((await workflowStore.hooks.hook(sourceId))?.latest ?? null) : null
+        if (latest) await workflowStore.hooks.putHook({ id: copyId, secret: newSecret(), latest, draftAt: now })
+        // Read fresh from the file, so nothing is shared with the source. Runs are not copied.
+        // A copy is the user's own workflow: never a watch, and no end date.
+        const copy = await workflowStore.copy(sourceId, ({ watch: _watch, endsAt: _ends, ...w }, all) => ({
+          ...w,
+          id: copyId,
+          name: copyTitle(
+            w.name,
+            all.map((x) => x.name),
+            WORKFLOW_NAME_MAX,
+            'Workflow'
+          ),
+          // Off, so a schedule or webhook never fires twice; turning it on checks its problems as usual.
+          enabled: false,
+          nextRunAt: null,
+          trigger: w.trigger.kind === 'webhook' ? { ...w.trigger, sample: latest } : w.trigger,
+          createdAt: now,
+          updatedAt: now
+        }))
+        if (!copy) throw new Error(WORKFLOW_NOT_FOUND)
+        if (latest) await workflowStore.hooks.clearDraft(copyId)
+        await d.listSections.copied('workflows', sourceId, copyId)
+        d.workflowsChanged()
+        return copy
+      } catch (error) {
+        await workflowStore.remove(copyId)
+        await files.remove(workflowFilesKey(copyId))
+        throw error
       }
-      if (latest) await workflowStore.hooks.clearDraft(copyId)
-      await d.listSections.copied('workflows', sourceId, copyId)
-      d.workflowsChanged()
-      return copy
     },
     'workflows:setEnabled': async (id, on) => {
       const workflowId = wid(id, 'id')
@@ -142,16 +165,21 @@ export function createWorkflowsHandlers(d: WorkflowsHandlerDeps, ctx: Pick<Handl
       d.workflowsChanged()
       return saved
     },
-    'workflows:run': async (id, input) => {
+    'workflows:run': async (id, input, fileIds) => {
+      const ids = inputFileIds(fileIds)
       const workflowId = wid(id, 'id')
       const text = optText(input, 'input', 'Input', TRIGGER_BODY_MAX)
       const workflow = await workflowStore.get(workflowId)
       if (!workflow) throw new Error(WORKFLOW_NOT_FOUND)
-      return workflowRunner.run(workflow, 'manual', text !== undefined ? { input: text } : {})
+      return workflowRunner.run(workflow, 'manual', {
+        ...(text !== undefined ? { input: text } : {}),
+        ...(ids.length ? { fileIds: ids } : {})
+      })
     },
     // `text` is the composer's text (`/run-workflow <name> <input>`) or just what follows the command. `workflowId`: the
     // Workflows list's pick, which wins over the name (two workflows may share one); typed by hand, the name decides.
-    'workflows:runFromChat': async (chatId, text, workflowId) => {
+    'workflows:runFromChat': async (chatId, text, workflowId, fileIds) => {
+      const ids = inputFileIds(fileIds)
       const id = str(chatId, 'chatId')
       const typed = optText(text ?? '', 'text', 'Input', TRIGGER_BODY_MAX) ?? ''
       // Optional, so null over the socket.
@@ -185,6 +213,7 @@ export function createWorkflowsHandlers(d: WorkflowsHandlerDeps, ctx: Pick<Handl
       }
       const chat: ChatRef = { id: meta.id, title: meta.title, folder: meta.cwd }
       return workflowRunner.run(w, 'chat', {
+        ...(ids.length ? { fileIds: ids } : {}),
         input: found.input,
         chat: { chatId: meta.id, title: meta.title },
         call: eventCall({ chat, text: found.input, lastReply }, Date.now())

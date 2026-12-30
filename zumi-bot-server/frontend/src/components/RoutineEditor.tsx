@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { stagedUploads } from '../state/fileField'
 import type { VersionSummary } from '@zumibot/shared/definitionHistory'
 import { jevActive } from '@zumibot/shared/jev'
 import type { Routine, RoutineRun, WebhookCall } from '@zumibot/shared/routines'
@@ -80,6 +81,9 @@ export function RoutineEditor({
   const [checking, setChecking] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [filesBusy, setFilesBusy] = useState(false)
+  const filesBusyRef = useRef(false)
+  filesBusyRef.current = filesBusy
   const [saving, setSaving] = useState(false)
   const [running, setRunning] = useState(false)
   const [duplicating, setDuplicating] = useState(false)
@@ -114,6 +118,7 @@ export function RoutineEditor({
   props.current = { onSaved, onDeleted, onDuplicated, onClose, onError }
   const draftHookId = useRef<string | null>(null) // a webhook draft this editor made for a new routine
   const savePending = useRef(false)
+  const [uploads] = useState(() => stagedUploads((id) => void api.attachments.discard(id).catch(() => undefined)))
   const saved = useRef(false)
   const unmounted = useRef(false)
   const hookRequest = useRef<Promise<void> | null>(null)
@@ -182,11 +187,13 @@ export function RoutineEditor({
 
   useEffect(() => {
     unmounted.current = false
+    uploads.open()
     return () => {
       unmounted.current = true
       dropDraftHook()
+      if (!savePending.current) uploads.close() // a save under way still needs them; it closes them itself
     }
-  }, [])
+  }, [uploads])
 
   const checkCall = (): void => {
     const id = draftRef.current.id
@@ -212,10 +219,11 @@ export function RoutineEditor({
   const dirtyRef = useRef(dirty)
   dirtyRef.current = dirty
   // As in the workflow editor: a saved routine with no edits has nothing to save; a new one can always be saved.
-  const canSave = errors.length === 0 && !saving && (dirty || routine === null)
+  const canSave = errors.length === 0 && !saving && !filesBusy && (dirty || routine === null)
 
   const doSave = async (): Promise<Routine | null> => {
     const d = draftRef.current
+    if (filesBusyRef.current) return null
     if (draftErrors(d, latestRef.current !== null).length > 0) {
       return null
     }
@@ -227,6 +235,7 @@ export function RoutineEditor({
       const r = await api.routines.save(draftToInput(d), from !== null ? { restoredFrom: from } : undefined)
       if (restoredFrom.current === from) restoredFrom.current = null
       saved.current = true
+      uploads.kept(r.files ?? [])
       if (!unmounted.current) setRestoreNote(null)
       const next = draftFromRoutine(r, chatsRef.current)
       if (!unmounted.current) {
@@ -241,6 +250,7 @@ export function RoutineEditor({
     } finally {
       savePending.current = false
       if (!unmounted.current) setSaving(false)
+      else uploads.close()
     }
   }
   const saveRoutine = (): Promise<Routine | null> => {
@@ -503,6 +513,9 @@ export function RoutineEditor({
               fields={fields}
               insertRef={insertRef}
               onError={(e) => props.current.onError(e)}
+              routineId={routine?.id ?? null}
+              uploads={uploads}
+              onFilesBusy={setFilesBusy}
             />
           </div>
           <PolicyCard draft={draft} edit={edit} capBlocked={routineCapBlocker(draft, agents, chats)} />

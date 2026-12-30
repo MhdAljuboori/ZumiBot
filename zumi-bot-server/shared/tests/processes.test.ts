@@ -78,6 +78,8 @@ describe('withProcessTools', () => {
   it('adds every process tool once to a tools list, and leaves no list alone', async () => {
     const { PROCESS_TOOLS, withProcessTools } = await import('../src/processes')
     expect(withProcessTools(null)).toBeNull()
+    // The bridge's own list (processTools.ts): a name missing here is a tool such an agent cannot call.
+    expect(PROCESS_TOOLS).toContain('mcp__zumibot_processes__offer_preview')
     const once = withProcessTools(['Read'])!
     expect(once).toEqual(['Read', ...PROCESS_TOOLS])
     expect(withProcessTools(once)).toEqual(once)

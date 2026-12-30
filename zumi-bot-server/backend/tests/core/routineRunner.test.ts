@@ -1,3 +1,5 @@
+import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
+import { AutomationFiles } from '../../src/core/attachments/automationFiles'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -27,6 +29,7 @@ const NOW = Date.parse('2026-10-27T05:00:00Z')
 let dir: string
 let chats: ChatStore
 let store: RoutineStore
+let attachments: AttachmentStore
 let runner: RoutineRunner
 let sent: unknown[][]
 let active: Set<string>
@@ -91,7 +94,9 @@ beforeEach(async () => {
   nextId = 0
   failed = []
   timers = []
+  attachments = new AttachmentStore(join(dir, 'attachments'), () => `file-${++nextId}`)
   runner = new RoutineRunner({
+    files: new AutomationFiles(attachments),
     store,
     chats,
     tasks: {
@@ -2311,4 +2316,26 @@ it('private routines omit private text and send ordinary text', async () => {
   await runner.run(routine({ id: 'r2', prompt: 'ordinary-unique-routine', target: { kind: 'chat', chatId: ordinary.id } }), 'manual')
   expect(JSON.stringify(sent)).not.toContain('secret-unique-routine')
   expect(JSON.stringify(sent)).toContain('ordinary-unique-routine')
+})
+
+it('submits staged files into new chats, existing chats and rooms; missing files send nothing', async () => {
+  const staged = await attachments.stageBytes('template.txt', Buffer.from('hello'))
+  if (!staged.ok) throw new Error(staged.error)
+  const [file] = await new AutomationFiles(attachments).resolve('routine-r1', [staged.attachment])
+  const single = await chats.create('alpha', '/work')
+  const room = await chats.createGroup(['alpha', 'beta'], '/work', '')
+  const targets: RoutineTarget[] = [routine().target, { kind: 'chat', chatId: single.id }, { kind: 'chat', chatId: room.id }]
+  for (const target of targets) {
+    const run = await runner.run(routine({ target, files: [file!] }), 'manual')
+    expect(run.status).toBe('running')
+    const ids = sent.at(-1)![2] as string[]
+    expect(ids).toHaveLength(1)
+    expect(await attachments.stagedFile(ids[0]!)).not.toBeNull()
+  }
+  const count = sent.length
+  await attachments.removeFiles('routine-r1', [file!.id])
+  const failed = await runner.run(routine({ files: [file!] }), 'manual')
+  expect(failed.status).toBe('failed')
+  expect(failed.error).toBe('The file "template.txt" is gone. Attach it again.')
+  expect(sent).toHaveLength(count)
 })

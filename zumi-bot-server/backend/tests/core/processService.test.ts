@@ -272,19 +272,19 @@ describe('ProcessService', () => {
     })
     await s.load()
     const p = await s.start('c1', 'dev', { command: 'sleep 300' })
-    await expect(s.agentOfferPreview('c1', p.id)).rejects.toThrow('No live preview for that process')
+    await expect(s.agentOfferPreview('c1', 'dev', p.id)).rejects.toThrow('No live preview for that process')
     previews = [{ id: 'pv_0123456789', processId: p.id, chatId: 'c1', main: true, state: 'live', port: 3000, url: null, publicLinks: [] }]
-    await expect(s.agentOfferPreview('c2', p.id)).rejects.toThrow('No live preview for that process')
+    await expect(s.agentOfferPreview('c2', 'dev', p.id)).rejects.toThrow('No live preview for that process')
     previews[0].main = false
-    await expect(s.agentOfferPreview('c1', p.id)).rejects.toThrow('No live preview for that process')
+    await expect(s.agentOfferPreview('c1', 'dev', p.id)).rejects.toThrow('No live preview for that process')
     previews[0].main = true
     previews[0].state = 'down'
-    await expect(s.agentOfferPreview('c1', p.id)).rejects.toThrow('No live preview for that process')
+    await expect(s.agentOfferPreview('c1', 'dev', p.id)).rejects.toThrow('No live preview for that process')
     previews[0].state = 'live'
-    expect(await s.agentOfferPreview('c1', p.id)).toBe('Offered to the user')
-    expect(offered).toEqual([['c1', p.id, 'pv_0123456789']])
+    expect(await s.agentOfferPreview('c1', 'dev', p.id)).toBe('Offered to the user')
+    expect(offered).toEqual([['c1', 'dev', p.id, 'pv_0123456789']])
     await s.stop('c1', p.id, 'user')
-    await expect(s.agentOfferPreview('c1', p.id)).rejects.toThrow('No live preview for that process')
+    await expect(s.agentOfferPreview('c1', 'dev', p.id)).rejects.toThrow('No live preview for that process')
     expect(offered).toHaveLength(1)
   })
 

@@ -15,7 +15,7 @@ import { continueChat } from '../../core/chat/chatContinue'
 import { continueOn } from '../../core/chat/engineSwitch'
 import { continueRefusal } from '@zumibot/shared/engineSwitch'
 import { CLONE_TITLE_MAX, HANDOFF_MAX_CHARS } from '@zumibot/shared/roomClone'
-import { ARCHIVE_RUNNING, archivePatch } from '@zumibot/shared/archive'
+import { archivePatch } from '@zumibot/shared/archive'
 import { parseDecision } from '../../core/chat/controlProtocol'
 import { groupRole, memberList, refuseCodexMembers, validateNewGroupMembers } from '../../core/groupMembers'
 import { COMMIT_MESSAGE_MAX } from '@zumibot/shared/gitChanges'
@@ -325,10 +325,10 @@ export async function sendGuestText(
 /** The chats:* RPC methods: single chats and group rooms, sending, versions, forks, archive and their worktrees. */
 export function createChatsHandlers(
   d: ChatsHandlerDeps,
-  ctx: Pick<HandlerContext, 'caps' | 'refuseWithout' | 'told' | 'isolate' | 'releaseInBackground' | 'endProcesses'>
+  ctx: Pick<HandlerContext, 'caps' | 'refuseWithout' | 'told' | 'isolate' | 'releaseInBackground' | 'archiveChat'>
 ): AreaHandlers {
   const { agents, chats, settings, sidebar, runner, workflowRunner, chatService, groupService, tasks, commands, attachments, feed } = d
-  const { caps, refuseWithout, told, isolate, releaseInBackground, endProcesses } = ctx
+  const { caps, refuseWithout, told, isolate, releaseInBackground, archiveChat } = ctx
   // Where the agent worked, for the git chip and Changes: the open chat's list is held by the feed, with the running
   // turn's calls; any other chat is read from disk.
   const itemsOf =
@@ -804,21 +804,12 @@ export function createChatsHandlers(
     'chats:rewrite': (chatId, draft) => d.rewrites.rewrite(str(chatId, 'chatId'), str(draft, 'draft')),
     'chats:archive': async (chatId, on) => {
       const id = str(chatId, 'chatId')
-      const want = bool(on, 'on')
-      // Checked in the store's queued step, so a turn starting meanwhile can't slip in between the check and the write.
-      const meta = await chats.patchInPlace(id, (cur) => {
-        if (want && cur.inFlight) throw new Error(ARCHIVE_RUNNING)
-        return archivePatch(cur, want, Date.now())
-      })
+      if (bool(on, 'on')) return archiveChat(id)
+      const meta = await chats.patchInPlace(id, (cur) => archivePatch(cur, false, Date.now()))
       if (!meta) throw new Error(`Chat not found: ${id}`)
       d.push({ chatId: id, kind: 'meta', meta })
-      // An archived website chat is not woken by a message that was still waiting: it stays a line in the chat.
-      if (want) await d.embedQueue.dropQueued(id, true)
-      if (want) await endProcesses(id)
-      if (want && meta.worktree) releaseInBackground(meta, false)
-      // Archived: nothing of it is polled any more. Unarchived: the next read arms it again.
-      if (want) d.github?.watcher.stop(id)
-      else d.github?.watcher.watch(meta)
+      // Archiving stopped its polling: the next read arms it again.
+      d.github?.watcher.watch(meta)
       d.conflictRadar?.chatChanged(id)
       return meta
     },

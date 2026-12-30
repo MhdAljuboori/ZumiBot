@@ -77,7 +77,16 @@ if (args.includes('--agent')) {
   let stdin = ''
   process.stdin.setEncoding('utf8')
   for await (const chunk of process.stdin) stdin += chunk
-  const print = (o) => process.stdout.write(JSON.stringify(o))
+  if (process.env.FAKE_WORKFLOW_STDIN_OUT) appendFileSync(process.env.FAKE_WORKFLOW_STDIN_OUT, JSON.stringify(stdin) + '\n')
+  const streaming = args.includes('--input-format')
+  if (streaming) stdin = JSON.parse(stdin).message.content[0].text
+  const print = (o) => {
+    if (!streaming) return process.stdout.write(JSON.stringify(o))
+    process.stdout.write(JSON.stringify({ type: 'assistant', text: 'ignored' }) + '\n')
+    const line = JSON.stringify(o)
+    process.stdout.write(line.slice(0, 17))
+    setTimeout(() => process.stdout.end(line.slice(17) + '\n{"type":"system"}\n'), 5)
+  }
   if (stdin.includes('#HANG')) {
     // stdin is closed, so only a kill ends this call
     setInterval(() => {}, 1000)
@@ -92,14 +101,14 @@ if (args.includes('--agent')) {
       total_cost_usd: 0,
       modelUsage: {}
     })
-    process.exit(1)
+    process.exitCode = 1
   } else if (stdin.includes('#CONTEXT')) {
     print({ type: 'result', subtype: 'success', is_error: true, result: 'Context limit reached', total_cost_usd: 0, modelUsage: {} })
-    process.exit(1)
+    process.exitCode = 1
   } else if (args.includes('--json-schema')) {
     const answer = stdin.includes('YES') ? 'yes' : stdin.includes('NO') ? 'no' : process.env.FAKE_CONDITION_ANSWER
     print({ type: 'result', is_error: false, result: '', structured_output: { answer, reason: 'fake' }, total_cost_usd: 0, modelUsage: {} })
-    process.exit(0)
+    process.exitCode = 0
   } else {
     // modelUsage too: without a token breakdown no cost is recorded for a run.
     const modelUsage = {
@@ -114,6 +123,6 @@ if (args.includes('--agent')) {
       modelUsage,
       uuid: 'fake-uuid'
     })
-    process.exit(0)
+    process.exitCode = 0
   }
 }

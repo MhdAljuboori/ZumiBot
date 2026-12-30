@@ -28,7 +28,7 @@ Each run is an ordinary chat. You can open it, read it, answer its approval card
 
 5. **Choose the chat.** **New chat every run** (or **New group chat every run**) starts a fresh chat each time. You can also pick a chat that already exists, and every run then posts into it.
 
-6. **Write the prompt.** This is the message the agent receives. Start it with `/` to run one of the agent's own commands.
+6. **Write the prompt.** This is the message the agent receives. Start it with `/` to run one of the agent's own commands. Choose **Attach files**, paste or drop to add up to 10 images or files; the agent gets them on every run.
 
 7. **Save.** The button stays off until the list under "Before you save" is empty. Ctrl+S saves too. Once the routine is saved, **Save** stays off until you change something. Use the switch at the top to turn the routine On or Off; it is saved with your other changes. The switch next to each routine in the Routines list applies at once.
 
@@ -129,6 +129,7 @@ If you send every run to one long chat, **Start fresh each run** keeps the cost 
 
 - **Check before you rely on it.** Press **Run now** once and read the chat. A routine in the middle of the night is a poor place to find a typo.
 - **Five at a time.** A routine can have five unfinished runs. A sixth one fails with "Too many runs in progress". ZumiBot keeps the last 50 runs of each routine.
+- **Files.** Each file can be up to 25 MB. The quiet checks an agent sets up when you ask it to watch something can't hold files.
 - **Webhook limits.** A webhook accepts 60 calls a minute and a body of up to 1 MB. A wrong or missing secret gets a plain refusal.
 - **Approvals still ask.** A routine runs the agent as in any chat, so a tool that needs your approval waits for you. Plan for that when you schedule something while you sleep.
 - **The ⋯ menu.** **Duplicate** adds an Off copy named like "Weekday release notes (2)". A webhook copy gets its own URL and secret. **History…** lists the versions you saved, see [Saved history](/automation/saved-history/). **Discard changes** puts back the saved routine. **Delete** removes the routine and its run list, and the chats it made stay.

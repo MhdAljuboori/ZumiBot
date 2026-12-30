@@ -85,6 +85,7 @@ describe('SETTINGS_ITEMS and the pages', () => {
       fn('GeneralSettings') +
       fn('EditorHostSetting') +
       read('UiPrefSwitch.tsx') +
+      read('AutoArchiveSettings.tsx') +
       read('RememberingSettings.tsx') +
       read('TerminalSettings.tsx'),
     notifications: read('NotificationsSettings.tsx'),
@@ -95,6 +96,7 @@ describe('SETTINGS_ITEMS and the pages', () => {
     channels: read('ChannelsSettings.tsx'),
     peers: read('PeersSettings.tsx'),
     chrome: read('ChromeSettings.tsx'),
+    widget: read('GlanceSettings.tsx'),
     invites: read('InvitesSettings.tsx'),
     website: read('WebsiteSettings.tsx'),
     voice: read('VoiceSettings.tsx'),

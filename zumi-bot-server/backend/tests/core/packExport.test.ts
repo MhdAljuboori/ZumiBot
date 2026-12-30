@@ -680,3 +680,11 @@ describe('PackService', () => {
     await expect(new PackService(src).exportZip(req({ agent: 'ghost' }))).rejects.toBeInstanceOf(UnknownAgentError)
   })
 })
+
+it('leaves routine files out and reports their names in the preview', async () => {
+  await putAgent('reviewer')
+  await routines.put(routine('r1', 'reviewer', { files: [{ id: 'one', name: 'template.txt', mime: '', size: 1, kind: 'file' }] }))
+  const built = await buildPack(src, req({ routines: ['r1'] }))
+  expect(built.omitted).toEqual(['Routine r1: template.txt'])
+  expect(built.files.find((f) => f.name === 'routines/rt1.json')!.data.toString()).not.toContain('template.txt')
+})

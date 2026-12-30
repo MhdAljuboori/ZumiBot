@@ -80,6 +80,7 @@ describe('paletteItems', () => {
       'view:apps',
       'view:todos',
       'view:inbox',
+      'view:glance',
       'view:archived',
       'view:mission',
       'view:wrapped',

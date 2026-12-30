@@ -17,7 +17,7 @@ import { chatTitle, folderName } from './sidebarTree'
  * it and App moves.
  */
 
-export type PaletteView = 'agents' | 'routines' | 'workflows' | 'apps' | 'todos' | 'inbox' | 'archived' | 'mission' | 'wrapped'
+export type PaletteView = 'agents' | 'routines' | 'workflows' | 'apps' | 'todos' | 'inbox' | 'archived' | 'glance' | 'mission' | 'wrapped'
 export type PaletteAction =
   'shortcuts' | 'new-chat' | 'new-group' | 'new-agent' | 'new-routine' | 'new-workflow' | 'new-reminder' | 'show-reminders' | 'teach'
 
@@ -108,6 +108,7 @@ const VIEWS: Array<{ view: PaletteView; label: string; keywords: string; icon: P
   { view: 'apps', label: 'Apps', keywords: 'mini apps widgets pinned', icon: { kind: 'glyph', name: 'rail:apps' } },
   { view: 'todos', label: 'To-dos', keywords: 'todo todos tasks action items', icon: { kind: 'glyph', name: 'rail:todos' } },
   { view: 'inbox', label: 'Inbox', keywords: 'approvals waiting notify messages', icon: { kind: 'glyph', name: 'rail:inbox' } },
+  { view: 'glance', label: 'Glance', keywords: 'running waiting spend widget badge', icon: { kind: 'glyph', name: 'rail:mission' } },
   { view: 'archived', label: 'Archived', keywords: 'archive', icon: { kind: 'glyph', name: 'archive' } },
   {
     view: 'mission',
@@ -126,6 +127,7 @@ const VIEWS: Array<{ view: PaletteView; label: string; keywords: string; icon: P
 /** Each Settings section's other words and icon; Settings' own search reads the words too. */
 export const SETTINGS: Record<SettingsSection, { keywords: string; icon: string }> = {
   general: { keywords: 'theme dark light easy to read replies keep warm tokens', icon: 'sliders' },
+  widget: { keywords: 'phone widget glance scriptable token', icon: 'chart' },
   notifications: { keywords: 'push alerts devices', icon: 'bell' },
   vault: { keywords: 'passwords logins cards api keys secrets 2fa', icon: 'lock' },
   'claude-code': { keywords: 'mcp servers plugins skills hooks tools extensions', icon: 'settings' },

@@ -1,3 +1,4 @@
+import { VisitFiles } from './VisitFiles'
 import { useEffect, useRef, useState } from 'react'
 import type { ItemRun, Port, Step, Visit, WorkflowRun } from '@zumibot/shared/workflows'
 import { APPROVAL_TEXT_MAX, progressOf } from '@zumibot/shared/workflows'
@@ -297,6 +298,7 @@ function ItemList({
                   {pause}
                 </div>
               )}
+              <VisitFiles label="Files handed on" runId={run.id} files={item.handed} testId="visit-files-out" />
               <VisitText label="Output" text={item.output} testId="wf-item-output" title={`Output · Item ${item.n} · Visit ${visit.n}`} />
               {item.error && (
                 <div className="wf-visit-error wf-item-error" data-testid="wf-item-error" role="alert">
@@ -467,6 +469,14 @@ export function VisitPanel({ run, visit, step, now, named = false, answerable, a
           Its run waits on you: open it to answer.
         </div>
       )}
+      <VisitFiles label="Files in" runId={run.id} files={visit.files} testId="visit-files-in" into={step} />
+      <VisitFiles
+        label="Files handed on"
+        runId={run.id}
+        files={visit.handed}
+        testId="visit-files-out"
+        by={step?.kind === 'room' ? visit.handed : undefined}
+      />
       {!(waitingApproval && answerable) && <VisitText label="Input" text={visit.input} testId="wf-visit-input" title={titleOf('Input')} />}
       {visit.items && <ItemsSection run={run} visit={visit} named={named} actions={actions} onOpenChat={onOpenChat} />}
       {visit.port !== undefined && PORT_WORDS[visit.port] && (

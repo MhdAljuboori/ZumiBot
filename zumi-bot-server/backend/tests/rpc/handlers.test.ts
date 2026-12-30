@@ -1,3 +1,4 @@
+import type { ArchiveChat } from '../../src/rpc/handlers/deps'
 import type { AutopilotRun } from '@zumibot/shared/autopilot'
 import { TWIN_DEFAULTS } from '@zumibot/shared/twin'
 import { ASK_REPLY_MAX } from '@zumibot/shared/agentAsk'
@@ -515,6 +516,8 @@ beforeEach(async () => {
     },
     human: { handBack: vi.fn(async () => {}) },
     embedQueue: { dropQueued: vi.fn(async () => {}) },
+    autoArchive: { count: vi.fn(async () => 3), changed: vi.fn() },
+    autoArchiveChanged: vi.fn(),
     embeds: {
       list: async () => [],
       save: async () => ({}) as never,
@@ -788,6 +791,9 @@ const KEPT = [
   'app:setWelcomeBack',
   'app:setAiTitles',
   'app:setAutoskill',
+  'app:getAutoArchive',
+  'app:setAutoArchive',
+  'app:countAutoArchive',
   'app:getKeepWarm',
   'app:setKeepWarm',
   'app:setTimeZone',
@@ -1014,6 +1020,10 @@ const KEPT = [
   'jev:check',
   'jev:suggestAgent',
   'voice:status',
+  'glance:get',
+  'glance:tokens',
+  'glance:createToken',
+  'glance:removeToken',
   'webpick:list',
   'webpick:pair',
   'webpick:remove',
@@ -2110,6 +2120,25 @@ describe('createHandlers', () => {
     expect(await h['app:getKeepWarm']()).toEqual({ roomHours: 8, chatHours: 0 })
     await expect(h['app:setKeepWarm']({ roomHours: 5, chatHours: 0 })).rejects.toThrow(/roomHours/)
     await expect(h['app:setKeepWarm']({ roomHours: 4, chatHours: 3 })).rejects.toThrow(/chatHours/)
+  })
+
+  it('app:setAutoArchive saves an offered time, tells every page and sweeps; the count goes to the sweeper', async () => {
+    const autoArchive = { count: vi.fn(async () => 4), changed: vi.fn() }
+    const autoArchiveChanged = vi.fn()
+    const ha = createHandlers({ ...handlerDeps, autoArchive, autoArchiveChanged })
+    expect(await ha['app:getAutoArchive']()).toBe(0)
+    expect(await ha['app:countAutoArchive'](30)).toBe(4)
+    expect(autoArchive.count).toHaveBeenCalledWith(30)
+    expect(autoArchive.changed).not.toHaveBeenCalled()
+    expect(await ha['app:setAutoArchive'](30)).toBe(30)
+    expect(await ha['app:getAutoArchive']()).toBe(30)
+    expect(autoArchiveChanged).toHaveBeenCalledWith(30)
+    expect(autoArchive.changed).toHaveBeenCalledTimes(1)
+    for (const bad of [5, '30', null, -7]) {
+      await expect(ha['app:setAutoArchive'](bad)).rejects.toThrow(/days/)
+      await expect(ha['app:countAutoArchive'](bad)).rejects.toThrow(/days/)
+    }
+    expect(await ha['app:getAutoArchive']()).toBe(30)
   })
 
   it('app:setTimeZone stores a valid zone, ignores a bad one and rejects a non-string', async () => {
@@ -4282,6 +4311,27 @@ describe('createHandlers', () => {
     expect(await store.get(c.id)).toEqual(back)
   })
 
+  it("the sweep's archive runs the same path, judges the chat at the write and never throws for one that stays", async () => {
+    let archive!: ArchiveChat
+    const queue = { dropQueued: vi.fn(async () => {}) }
+    const radar = { get: vi.fn(), chatChanged: vi.fn() }
+    createHandlers({ ...handlerDeps, archiver: (a) => (archive = a), embedQueue: queue, conflictRadar: radar as never })
+    const c = await store.create('helper', dir)
+    expect(await archive(c.id, { days: 30, allow: () => false })).toBeNull()
+    expect(await archive('gone', { days: 30, allow: () => true })).toBeNull()
+    await store.update(c.id, { inFlight: true })
+    expect(await archive(c.id, { days: 30, allow: () => true })).toBeNull()
+    await store.update(c.id, { inFlight: false })
+    expect(pushed).toEqual([])
+    const before = (await store.get(c.id))!
+    const got = (await archive(c.id, { days: 30, allow: (cur) => cur.id === c.id }))!
+    expect(got.autoArchived).toEqual({ at: got.archivedAt, days: 30 })
+    expect(got.updatedAt).toBe(before.updatedAt)
+    expect(pushed).toEqual([{ chatId: c.id, kind: 'meta', meta: got }])
+    expect(queue.dropQueued).toHaveBeenCalledWith(c.id, true)
+    expect(radar.chatChanged).toHaveBeenCalledWith(c.id)
+  })
+
   it('archive refuses a running chat, an unknown one and bad args', async () => {
     const c = await store.create('helper', dir)
     await store.update(c.id, { inFlight: true })
@@ -4410,6 +4460,21 @@ describe('createHandlers', () => {
       ...o
     })
     const call: WebhookCall = { method: 'POST', query: {}, body: { a: 1 }, receivedAt: 7 }
+
+    it('routines:duplicate copies files and leaves no copy when a file is gone', async () => {
+      const attachments = new AttachmentStore(join(dir, 'routine-attachments'), () => 'file-one')
+      const hh = createHandlers({ ...handlerDeps, attachments })
+      const result = await attachments.stageBytes('template.txt', Buffer.from('template'))
+      if (!result.ok) throw new Error(result.error)
+      const r = (await hh['routines:save'](input({ files: [result.attachment] }))) as Routine
+      const copy = (await hh['routines:duplicate'](r.id)) as Routine
+      expect(await attachments.record(`routine-${copy.id}`, result.attachment.id)).toEqual(result.attachment)
+      await attachments.removeChat(`routine-${r.id}`)
+      const before = await routineStore.list()
+      await expect(hh['routines:duplicate'](r.id)).rejects.toThrow('Attach it again')
+      expect(await routineStore.list()).toEqual(before)
+      expect(await attachments.keys()).toEqual([`routine-${copy.id}`])
+    })
 
     it('routines:history and routines:version list and give back the saved versions', async () => {
       let n = 0
@@ -4984,6 +5049,23 @@ describe('createHandlers', () => {
         expect(m).not.toHaveBeenCalled()
     })
 
+    it('workflows:duplicate copies files and leaves no copy when a file is gone', async () => {
+      const attachments = new AttachmentStore(join(dir, 'workflow-attachments'), () => 'file-one')
+      const hh = createHandlers({ ...handlerDeps, attachments })
+      const result = await attachments.stageBytes('template.txt', Buffer.from('template'))
+      if (!result.ok) throw new Error(result.error)
+      const w = (await hh['workflows:save'](
+        wfInput({ steps: [T, { ...A, files: [result.attachment] } as Step], edges: [{ id: 'e', from: 't', port: 'out', to: A.id }] })
+      )) as Workflow
+      const copy = (await hh['workflows:duplicate'](w.id)) as Workflow
+      expect(await attachments.record(`workflow-${copy.id}`, result.attachment.id)).toEqual(result.attachment)
+      await attachments.removeChat(`workflow-${w.id}`)
+      const before = await workflowStore.list()
+      await expect(hh['workflows:duplicate'](w.id)).rejects.toThrow('Attach it again')
+      expect(await workflowStore.list()).toEqual(before)
+      expect(await attachments.keys()).toEqual([`workflow-${copy.id}`])
+    })
+
     it('workflows:duplicate adds an off copy named "<name> (n)" with the same steps, no runs, and broadcasts', async () => {
       const w = await save({
         enabled: true,
@@ -5189,6 +5271,13 @@ describe('createHandlers', () => {
       expect(wfRunner.run).toHaveBeenLastCalledWith(expect.objectContaining({ id: w.id }), 'manual', {})
       await expect(h['workflows:run']('nope')).rejects.toThrow('Workflow not found')
       await expect(h['workflows:run'](w.id, 'x'.repeat(TRIGGER_BODY_MAX + 1))).rejects.toThrow(/Input/)
+      await h['workflows:run'](w.id, 'files', ['upload'])
+      expect(wfRunner.run).toHaveBeenLastCalledWith(expect.objectContaining({ id: w.id }), 'manual', {
+        input: 'files',
+        fileIds: ['upload']
+      })
+      for (const ids of [['same', 'same'], ['../escape'], Array.from({ length: 11 }, (_, n) => `file-${n}`)])
+        await expect(h['workflows:run'](w.id, '', ids)).rejects.toThrow(TypeError)
       await h['workflows:stop']('run1')
       expect(wfRunner.stopRun).toHaveBeenCalledWith('run1')
       await h['workflows:retry']('run1', 'v1')

@@ -85,6 +85,8 @@ export interface NotifyPayload {
   message?: string // an Inbox message id: a click opens it (workflow kind: a Notify step's; shift kind: the shift's id)
   inbox?: true // a task card's question waits in the Inbox, or a reminder with no target is shown there: a click opens it (waiting and reminder kinds only)
   card?: string // a to-do card's id: a card reminder's click opens it (reminder kind only)
+  // The app badge's number. Only for a device whose worker said it knows the key: an older one refuses the whole payload (glance.md).
+  waiting?: number
 }
 
 export const PAYLOAD_KEYS: readonly string[] = [
@@ -99,7 +101,8 @@ export const PAYLOAD_KEYS: readonly string[] = [
   'body',
   'message',
   'inbox',
-  'card'
+  'card',
+  'waiting'
 ]
 
 /** notify:clear closes a chat's notifications, or with `tag` (a workflow run's, which has no chat) just that one. */
@@ -320,6 +323,7 @@ export function isPayload(v: unknown): v is NotifyPayload {
     (o.message === undefined || typeof o.message === 'string') &&
     (o.inbox === undefined || o.inbox === true) &&
     (o.card === undefined || typeof o.card === 'string') &&
+    (o.waiting === undefined || (Number.isInteger(o.waiting) && (o.waiting as number) >= 0)) &&
     (o.run === undefined || isRun(o.run))
   )
 }

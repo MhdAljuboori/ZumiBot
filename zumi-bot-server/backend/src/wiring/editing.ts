@@ -1,3 +1,5 @@
+import { AutomationFiles } from '../core/attachments/automationFiles'
+import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import { randomBytes } from 'node:crypto'
 import type { AgentStore } from '../core/agents/agentStore'
 import { AutomationService } from '../core/automations/automationService'
@@ -23,6 +25,7 @@ import type { WiringContext } from './context'
 import type { Late } from './late'
 
 export interface EditingNeeds {
+  files: AttachmentStore
   agents: Pick<AgentStore, 'list'>
   chats: ChatStore
   settings: Pick<SettingsStore, 'get'>
@@ -74,6 +77,7 @@ export function wireEditing(ctx: Pick<WiringContext, 'home'>, needs: EditingNeed
   // Built once: the handlers use them now, and Zumi Bot's tools save through the same code.
   const newSecret = (): string => randomBytes(32).toString('base64url')
   const routineEdit = routineEditing({
+    files: new AutomationFiles(needs.files),
     store: routineStore,
     scheduler,
     changed: routinesChanged,
@@ -83,6 +87,7 @@ export function wireEditing(ctx: Pick<WiringContext, 'home'>, needs: EditingNeed
     chats
   })
   const workflowEdit = workflowEditing({
+    files: new AutomationFiles(needs.files),
     store: workflowStore,
     runner: workflowRunner,
     scheduler: workflowScheduler,

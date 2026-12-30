@@ -94,6 +94,7 @@ const policy: Record<keyof ChatMeta, 'carried' | 'local' | 'refused'> = {
   mark: 'local',
   archivedAt: 'local',
   unarchivedAt: 'local',
+  autoArchived: 'local',
   muted: 'carried',
   asked: 'refused',
   workflow: 'refused',

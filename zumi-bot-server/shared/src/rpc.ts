@@ -4,6 +4,7 @@ import type { TurnCost } from './missionControl'
 import type { TurnEta } from './turnEta'
 import type { NotifyClear, NotifyPayload } from './notify'
 import type { PeersView } from './peers'
+import type { GlanceSnapshot, GlanceTokensView } from './glance'
 import type { WebPickView } from './webPick'
 import type { RoutinesSnapshot } from './routines'
 import type { SectionList, SidebarLayout } from './sidebarLayout'
@@ -37,6 +38,7 @@ export type RpcEvent =
   | { event: 'welcome:changed'; payload: { digest: import('./welcomeBack').WelcomeDigest | null } } // the Welcome back card was made or dismissed: every tab shows or drops it
   | { event: 'app:suggestedReplies'; payload: { on: boolean } } // the Suggested replies switch changed: every tab shows or hides them at once
   | { event: 'app:uiPrefs'; payload: Partial<import('./uiPrefs').UiPrefs> } // snow, undo send or time left changed: every page follows at once
+  | { event: 'app:autoArchive'; payload: { days: import('./autoArchive').AutoArchiveDays } } // the Auto-archive choice changed: an open Settings page follows
   | { event: 'approvals:changed'; payload: { agent: string } }
   | { event: 'memory:changed'; payload: { agent: string } }
   | { event: 'todos:changed'; payload: { rev: number } } // the board changed (also at an unchanged rev: a task's own change)
@@ -69,6 +71,8 @@ export type RpcEvent =
   | { event: 'connectors:changed'; payload: null } // a switch, the switch-over or the catalog's servers changed: refetch
   | { event: 'channels:changed'; payload: null } // a channel's token, pairing, state or switches changed: Settings › Channels refetches
   | { event: 'teleport:progress'; payload: import('./teleport').TeleportProgress } // a chat on its way to or from a paired server
+  | { event: 'glance:changed'; payload: GlanceSnapshot } // numbers only, sent when one changed
+  | { event: 'glance:tokens'; payload: GlanceTokensView } // a widget token was made or revoked: no token or hash in it
   | { event: 'webpick:changed'; payload: WebPickView } // a Chrome was paired or removed: no token, hash or code in it
   | { event: 'peers:changed'; payload: PeersView } // a paired server was added, changed or removed: no token, hash or code in it
   | { event: 'nightShift:changed'; payload: Record<string, never> } // the switches, a shift or its queue changed: the panel refetches

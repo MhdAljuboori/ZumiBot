@@ -1,10 +1,12 @@
+import { parseFiles, routineFilesKey } from '@zumibot/shared/automationFiles'
+import type { AutomationFiles } from '../attachments/automationFiles'
 import { randomUUID } from 'node:crypto'
 import { routineDef, type RoutineDef } from '@zumibot/shared/definitionHistory'
 import type { Routine, RoutineInput } from '@zumibot/shared/routines'
-import { isGroup, type ChatMeta } from '@zumibot/shared/types'
+import { isGroup, type Attachment, type ChatMeta } from '@zumibot/shared/types'
 import type { CapEngines } from '../caps/capEngines'
 import type { HistoryStore } from '../history/historyStore'
-import { keepHistory, logHistoryError } from '../history/keepHistory'
+import { logHistoryError } from '../history/keepHistory'
 import { isEmbedChat } from '../embeds/embedChats'
 import { nextFor } from '../nextFor'
 import type { SaveSource } from '../workflows/workflowEditing'
@@ -14,6 +16,7 @@ export const NOT_FOUND = 'Routine not found'
 export const EMBED_TARGET = "A website visitor's chat can't be a routine's target"
 
 export interface RoutineEditingDeps {
+  files?: AutomationFiles
   store: RoutineStore
   scheduler: { rearm(): Promise<void> }
   /** Tells every tab the routines changed. */
@@ -32,12 +35,24 @@ export interface RoutineEditingDeps {
 export function routineEditing(d: RoutineEditingDeps) {
   const { store } = d
   const clock = d.now ?? Date.now
-  return {
+  const queues = new Map<string, Promise<unknown>>()
+  const serial = <T>(id: string, op: () => Promise<T>): Promise<T> => {
+    const next = (queues.get(id) ?? Promise.resolve()).then(op, op)
+    const tail = next.catch(() => undefined)
+    queues.set(id, tail)
+    void tail.then(() => {
+      if (queues.get(id) === tail) queues.delete(id)
+    })
+    return next
+  }
+  const edit = {
     /** webhookWithoutSample: a webhook with no test call yet saves with sample null (the caller's hook waits for one). */
     async save(input: RoutineInput, o: { webhookWithoutSample?: true } & SaveSource = {}): Promise<Routine> {
       // First: a cap that can't hold is refused, never saved and ignored.
       const uncapped = await d.capEngines?.routine(input)
       if (uncapped) throw new Error(uncapped)
+      const wanted = parseFiles(input.files)
+      if (input.quiet && input.target.kind === 'chat' && wanted.length) throw new Error("A quiet routine can't hold files")
       const now = clock()
       let trigger = input.trigger
       if (trigger.kind === 'webhook') {
@@ -59,7 +74,18 @@ export function routineEditing(d: RoutineEditingDeps) {
         // A quiet check in a room runs as the watch's agent; with none named it could only fail at every run.
         if (input.quiet && !keepWatch && chat && isGroup(chat)) throw new Error('A quiet routine in a room needs an agent')
       }
+      const key = routineFilesKey(id)
+      const nextRunAt = nextFor(trigger, input.enabled, input.timeZone, now, endsAt)
+      let files: Attachment[] | undefined = undefined
+      try {
+        files = wanted.length ? await d.files?.resolve(key, wanted) : []
+      } catch (error) {
+        if (!before) await d.files?.remove(key)
+        throw error
+      }
+      if (wanted.length && !files) throw new Error('File storage is unavailable')
       const fields = {
+        ...(files?.length ? { files } : {}),
         name: input.name,
         enabled: input.enabled,
         timeZone: input.timeZone,
@@ -77,30 +103,62 @@ export function routineEditing(d: RoutineEditingDeps) {
         updatedAt: now
       }
       let saved: Routine | null
-      if (before) {
-        // Atomic with the scheduler: it may be advancing nextRunAt right now.
-        // The old command, cap, quiet flag and end go: a save without them clears them. `watch` stays while the target does
-        // (the input never carries it).
-        saved = await store.update(id, ({ command: _dropped, spendCap: _cap, quiet: _quiet, endsAt: oldEnds, watch: oldWatch, ...old }) => {
-          const moved =
-            old.enabled !== input.enabled ||
-            old.timeZone !== input.timeZone ||
-            JSON.stringify(old.trigger) !== JSON.stringify(trigger) ||
-            oldEnds !== endsAt
-          return {
-            ...old,
-            ...(keepWatch && oldWatch ? { watch: oldWatch } : {}),
-            ...fields,
-            nextRunAt: moved ? nextFor(trigger, input.enabled, input.timeZone, now, endsAt) : old.nextRunAt
-          }
-        })
-        if (!saved) throw new Error(NOT_FOUND)
-      } else {
-        saved = { id, ...fields, nextRunAt: nextFor(trigger, input.enabled, input.timeZone, now, endsAt), createdAt: now }
-        await store.put(saved)
+      try {
+        if (before) {
+          // Atomic with the scheduler: it may be advancing nextRunAt right now.
+          // The old command, cap, quiet flag and end go: a save without them clears them. `watch` stays while the target does
+          // (the input never carries it).
+          saved = await store.update(
+            id,
+            ({ command: _dropped, spendCap: _cap, quiet: _quiet, endsAt: oldEnds, watch: oldWatch, files: _files, ...old }) => {
+              const moved =
+                old.enabled !== input.enabled ||
+                old.timeZone !== input.timeZone ||
+                JSON.stringify(old.trigger) !== JSON.stringify(trigger) ||
+                oldEnds !== endsAt
+              return {
+                ...old,
+                ...(keepWatch && oldWatch ? { watch: oldWatch } : {}),
+                ...fields,
+                nextRunAt: moved ? nextRunAt : old.nextRunAt
+              }
+            }
+          )
+          if (!saved) throw new Error(NOT_FOUND)
+        } else {
+          saved = { id, ...fields, nextRunAt, createdAt: now }
+          await store.put(saved)
+        }
+      } catch (error) {
+        if (!before) await d.files?.remove(key)
+        throw error
       }
       // After the write: the save has landed, so a history failure is logged and never fails it.
-      await keepHistory(d.history, id, before && { def: routineDef(before), at: before.updatedAt }, routineDef(saved), o)
+      let historyKept = false
+      if (d.history) {
+        try {
+          await d.history.record(id, {
+            before: before && { def: routineDef(before), at: before.updatedAt },
+            after: routineDef(saved),
+            ...(o.restoredFrom !== undefined ? { source: 'restore', restoredFrom: o.restoredFrom } : { source: o.source ?? 'editor' })
+          })
+          historyKept = true
+        } catch (error) {
+          logHistoryError(error)
+        }
+      }
+      if (historyKept && d.history && d.files) {
+        try {
+          const versions = await d.history.retained(id)
+          if (versions)
+            await d.files.prune(
+              key,
+              [...(saved.files ?? []), ...versions.flatMap((v) => v.def.files ?? [])].map((a) => a.id)
+            )
+        } catch {
+          /* A failed history read must keep every file. */
+        }
+      }
       // Only once the routine exists, so a stale-draft sweep cannot drop the hook in between.
       if (trigger.kind === 'webhook' && o.webhookWithoutSample) await store.ensureHook(id, d.newSecret, now)
       await store.clearDraft(id) // after the routine exists: a stale-draft sweep skips hooks that have an owner
@@ -110,10 +168,16 @@ export function routineEditing(d: RoutineEditingDeps) {
     },
     async remove(id: string): Promise<void> {
       await store.remove(id)
+      await d.files?.remove(routineFilesKey(id))
       await d.history?.remove(id).catch(logHistoryError)
       await d.scheduler.rearm()
       d.changed()
     }
+  }
+  return {
+    save: (input: RoutineInput, o: { webhookWithoutSample?: true } & SaveSource = {}) =>
+      serial(input.id ?? 'new', () => edit.save(input, o)),
+    remove: (id: string) => serial(id, () => edit.remove(id))
   }
 }
 

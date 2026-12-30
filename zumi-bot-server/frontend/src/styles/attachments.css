@@ -250,3 +250,22 @@ button.pick-role:focus-visible {
   object-fit: cover;
   object-position: top left;
 }
+
+/* An editor's prompt with files under it (FileField). */
+.file-field .draft-attachments {
+  padding: 8px 0 0;
+}
+.file-field-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.file-field-error {
+  margin: 6px 0 0;
+  color: var(--error);
+}
+.wf-run-dialog .file-field {
+  margin-bottom: 16px;
+}

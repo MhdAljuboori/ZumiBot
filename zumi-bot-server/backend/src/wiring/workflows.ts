@@ -1,3 +1,4 @@
+import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -101,6 +102,7 @@ export function wireWorkflowEvents(ctx: Pick<WiringContext, 'broadcast'>, needs:
 }
 
 export interface WorkflowRunnerNeeds {
+  files: AttachmentStore
   agents: AgentStore
   chats: ChatStore
   chatService: ChatService
@@ -171,6 +173,7 @@ export function wireWorkflowRunner(ctx: Pick<WiringContext, 'config' | 'dataDir'
   // A workflow's mail login, read per check: a login whose switch was turned off or that was deleted is a problem at once.
   const mailAccount = (id: string): { username: string; password: string } | null => vault.workflowLogin(id)
   const workflowRunner = new WorkflowRunner({
+    files: needs.files,
     store: workflowStore,
     commands,
     condition: (c, call) => jev.webhookCondition(c, call),

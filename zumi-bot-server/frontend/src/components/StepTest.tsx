@@ -10,9 +10,10 @@ import { ExpandButton, ExpandDialog } from './ExpandDialog'
 const TEST_INPUT_MAX = 200_000
 const PORT_WORDS: Partial<Record<Port, string>> = { yes: 'Yes', no: 'No' }
 
-type Result = { output?: string; port?: Port; reason?: string; chatId?: string; error?: string; missing?: string[] }
+type Result = { handed?: string[]; output?: string; port?: Port; reason?: string; chatId?: string; error?: string; missing?: string[] }
 
 interface Props {
+  disabled?: boolean
   draft: WorkflowInput
   step: Step
   /** This workflow's run summaries: the newest run that reached the step gives the starting input. */
@@ -25,7 +26,7 @@ interface Props {
  * Nothing is stored as a run. Mounted per step (the inspector is keyed by step), so its input and result never leak
  * to another step.
  */
-export function StepTest({ draft, step, runs, onOpenChat }: Props) {
+export function StepTest({ disabled, draft, step, runs, onOpenChat }: Props) {
   const [input, setInput] = useState('')
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<Result | null>(null)
@@ -59,6 +60,7 @@ export function StepTest({ draft, step, runs, onOpenChat }: Props) {
   }, [step.id])
 
   const run = (): void => {
+    if (disabled) return
     setRunning(true)
     setResult(null)
     api.workflows
@@ -114,7 +116,7 @@ export function StepTest({ draft, step, runs, onOpenChat }: Props) {
         </div>
       )}
       <div className="wf-test-row">
-        <button type="button" className="btn" data-testid="wf-test" disabled={running} onClick={run}>
+        <button type="button" className="btn" data-testid="wf-test" disabled={running || disabled} onClick={run}>
           {running ? 'Running…' : 'Run step'}
         </button>
         {running && <span className="spinner" aria-hidden="true" />}
@@ -132,6 +134,7 @@ export function StepTest({ draft, step, runs, onOpenChat }: Props) {
               Answer: <strong>{PORT_WORDS[result.port] ?? result.port}</strong>
             </div>
           )}
+          {!!result.handed?.length && <div data-testid="visit-files-out">Files handed on: {result.handed.join(', ')}</div>}
           {result.reason && <div className="wf-test-reason">{result.reason}</div>}
           {result.output !== undefined &&
             step.kind !== 'condition' &&

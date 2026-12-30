@@ -1,3 +1,5 @@
+import { AutomationFiles } from './core/attachments/automationFiles'
+import { wireGlance } from './wiring/glance'
 import { chatSource } from '@zumibot/shared/privateChat'
 import { randomUUID } from 'node:crypto'
 import { open } from 'node:fs/promises'
@@ -88,6 +90,7 @@ import { wireLocal } from './wiring/local'
 import { wireLineage } from './wiring/lineage'
 import { wireSearch } from './wiring/search'
 import { wireShares } from './wiring/shares'
+import { wireAutoArchive } from './wiring/autoArchive'
 import { wireInvites } from './wiring/invites'
 import { sendGuestText, takesPickImages } from './rpc/handlers/chatsHandlers'
 import type { TurnCost } from '@zumibot/shared/missionControl'
@@ -241,7 +244,8 @@ export async function startServer(
     }
 
     const keyDir = dirname(resolve(config.vaultKeyFile))
-    // Declared here so ctx's sends can name it; assigned once the handlers exist (createHub, near the end).
+    // Both declared here so ctx's sends can name them; assigned near the end (wireGlance, createHub).
+    let glance: ReturnType<typeof wireGlance> | null = null
     let hub: Hub
     let panelHub: PanelHub | null = null
     const ctx: WiringContext = {
@@ -252,6 +256,7 @@ export async function startServer(
       keyDir,
       out,
       broadcast: (e) => {
+        glance?.service.poke(e)
         hub.broadcast(e)
         panelHub?.broadcast(e)
       },
@@ -403,6 +408,10 @@ export async function startServer(
       setTimeZone,
       setQuietSources
     } = wireNotify(ctx, {
+      waitingTotal: async () => {
+        if (!glance) throw new Error('Glance unavailable')
+        return glance.service.waiting()
+      },
       chats,
       routineStore,
       feed,
@@ -445,6 +454,8 @@ export async function startServer(
     // Filled by wireProof, once the check loop and the goals exist.
     let proofLate: ReturnType<typeof wireProof>['proof'] | null = null
     const { todos, todoIpc, sweepCards } = await wireTodos(ctx, {
+      handOver: (chatId, agent, paths) =>
+        workflowRunner.handOverFiles(chatId, agent, paths, [dataDir, dirname(resolve(config.vaultKeyFile))]),
       twinBoard: () => twinBoard,
       cardsChanged: () => void proofLate?.cardsChanged().catch(() => console.error('proof clean-up failed')),
       chats,
@@ -1051,6 +1062,7 @@ export async function startServer(
     const { commands, laterSends } = waits
     askCommands = commands
     const routines = wireRoutineRunner(ctx, {
+      files,
       agents,
       chats,
       chatService,
@@ -1085,6 +1097,7 @@ export async function startServer(
       replaced: (list, from, to) => listSections.replaced(list, from, to)
     })
     const workflows = wireWorkflowRunner(ctx, {
+      files,
       agents,
       chats,
       chatService,
@@ -1231,6 +1244,7 @@ export async function startServer(
     }
     try {
       await files.clearStaged() // staged files never survive a restart
+      await new AutomationFiles(files).sweepStoredOwners(dataDir)
     } catch (err) {
       console.error('clearing staged attachments failed:', err)
     }
@@ -1243,6 +1257,7 @@ export async function startServer(
       }
     }
     const { routineEdit, workflowEdit, automations } = wireEditing(ctx, {
+      files,
       agents,
       chats,
       settings,
@@ -1354,7 +1369,42 @@ export async function startServer(
       log: (msg, err) => console.error(`${msg}: ${(err as NodeJS.ErrnoException | undefined)?.code ?? 'error'}`)
     }
     const webPick = wireWebPick(ctx, { chats, picks, files: tabs.files, secrets: () => vault.secrets() })
+    const { autoArchiver, setArchive } = wireAutoArchive(ctx, {
+      chats,
+      settings,
+      sidebar,
+      chatService,
+      side,
+      presence,
+      processes,
+      terminals,
+      previews: previews.service,
+      nightShift: shift.nightShift,
+      invites: inviteStore,
+      todos,
+      autopilot,
+      workflowStore,
+      routineStore,
+      reminders,
+      worktrees,
+      pullRequests
+    })
+    glance = wireGlance(ctx, {
+      cards: () => chatService.waitingCards(),
+      approvals: async () => (await workflowStore.waitingApprovals()).length,
+      todos: async () => (await todos.board()).open,
+      coach: async () => (await coachActions.list()).filter((e) => e.proposal.status === 'pending').length,
+      autoskill: async () => (await autoskill.list()).length,
+      reminders: () => reminders.list(),
+      chats: () => chats.list(),
+      spentSince: async (from, timeZone) => (await usage.query({ from, to: null, agent: null, chatId: null, timeZone })).costUsd,
+      timeZone: capsTimeZone
+    })
     const handlers = createHandlers({
+      archiver: setArchive,
+      autoArchive: autoArchiver,
+      autoArchiveChanged: (days) => ctx.broadcast({ event: 'app:autoArchive', payload: { days } }),
+      glance,
       webPick: { store: webPick.store, origin: () => config.origin },
       embeds: wiredEmbeds.admin,
       human: wiredEmbeds.human,
@@ -1611,7 +1661,12 @@ export async function startServer(
         terminals.dropConnection(id)
       }
     })
-    undo.push('hub', async () => hub.dispose())
+    undo.push('hub', async () => {
+      glance?.service.stop()
+      await glance?.store?.flush()
+      hub.dispose()
+    })
+    glance.service.start()
     panelHub = webPick.openHub({
       handlers: owners,
       connHandlers: guardEmbedConn(notifyHandlers, isEmbed),
@@ -1666,6 +1721,7 @@ export async function startServer(
         commitMessages.close() // and the commit messages
         chatTitles.close() // the same for its naming calls
         agentCoach.close() // the same for its check
+        await autoArchiver.close() // no chat is archived from here on; one under way is written first
         autoskill.close() // and Autoskill's sweep
         summaries.stopAll() // a summary call is a child process; it must not outlive the server
         keepWarm.stop() // before side.stopAll: no new ping may start while the running ones stop
@@ -1751,6 +1807,7 @@ export async function startServer(
       webDir: config.webDir,
       hooks,
       peer: wiredPeers.peerHandler,
+      glance: glance.http,
       webPick: webPick.handler,
       panel: {
         access: webPick.access,
@@ -1813,6 +1870,8 @@ export async function startServer(
       proofs: { file: (todoId, proofId, name) => proofStore.file(todoId, proofId, name) }
     })
     undo.push('server', async () => {
+      glance?.service.stop()
+      await glance?.store?.flush()
       hub.drain()
       guestHub.drain()
       panelHub?.drain()
@@ -1952,6 +2011,8 @@ export async function startServer(
     await step('starting the routine scheduler', () => scheduler.start())
     await step('starting the workflow scheduler', () => workflowScheduler.start())
     startWatching()
+    // Last: every chat, run and card recovered above looks as it will when the first sweep comes.
+    autoArchiver.start()
 
     out(`LISTENING ${port}`)
     return { port, origin: config.origin, close, releaseLock: releaseLock.sync }

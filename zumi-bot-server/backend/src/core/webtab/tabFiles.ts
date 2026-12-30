@@ -47,6 +47,22 @@ const TYPES: Record<string, string> = {
 const typeOf = (path: string): string => mediaTypeOf(basename(path))?.mime ?? TYPES[extname(path).toLowerCase()] ?? ''
 const same = (a: Stats, b: Stats): boolean => a.size === b.size && a.mtimeMs === b.mtimeMs
 
+/** A hard link has a path of its own, so the private files are compared by what they are as well. */
+export async function isHiddenFile(stat: Stats, hidden: string[]): Promise<boolean> {
+  if (stat.nlink < 2) return false
+  for (const h of hidden) {
+    const names = await fs.readdir(h).then(
+      (all) => all.map((n) => join(h, n)),
+      () => [h]
+    )
+    for (const n of names) {
+      const s = await fs.stat(n).catch(() => null)
+      if (s && s.ino === stat.ino && s.dev === stat.dev) return true
+    }
+  }
+  return false
+}
+
 /** The files an agent wants to put into the user's tab (docs/architecture/chrome-extension.md). */
 export class TabFiles {
   private readonly tickets = new Map<string, Held>()
@@ -79,7 +95,7 @@ export class TabFiles {
         if ((await fs.realpath(real)) !== real) return await refuse('badFile')
         const now = await fs.stat(real)
         if (now.ino !== stat.ino || now.dev !== stat.dev) return await refuse('badFile')
-        if (await this.isHiddenFile(stat)) return await refuse('privateFile')
+        if (await isHiddenFile(stat, this.hidden)) return await refuse('privateFile')
         if (held.reduce((n, h) => n + h.stat.size, 0) > TAB_UPLOAD_BYTES) return await refuse('bigFile')
       }
     } catch {
@@ -118,21 +134,6 @@ export class TabFiles {
     for (const h of this.hidden) {
       const rel = relative(fold(await fs.realpath(h).catch(() => resolve(h))), fold(real))
       if (rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))) return true
-    }
-    return false
-  }
-  /** A hard link has a path of its own, so the private files are compared by what they are as well. */
-  private async isHiddenFile(stat: Stats): Promise<boolean> {
-    if (stat.nlink < 2) return false
-    for (const h of this.hidden) {
-      const names = await fs.readdir(h).then(
-        (all) => all.map((n) => join(h, n)),
-        () => [h]
-      )
-      for (const n of names) {
-        const s = await fs.stat(n).catch(() => null)
-        if (s && s.ino === stat.ino && s.dev === stat.dev) return true
-      }
     }
     return false
   }

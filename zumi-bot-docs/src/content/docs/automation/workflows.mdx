@@ -40,6 +40,18 @@ This one drafts release notes with an agent, waits for your approval, then tells
 
 A new workflow is saved Off. **Save** always works, but **Run workflow** and turning the switch On wait until the workflow has no problems. If you save a workflow you asked to be On and it has problems, ZumiBot keeps it Off and says why.
 
+## Give steps images and files
+
+- **On a step.** Choose **Attach files** under an Agent, Room, Chat, For each, LLM or Condition step's prompt, or paste or drop there. The step gets the files on every run.
+- **For one run.** Attach them in the **Run workflow** dialog, or to a `/run-workflow` message. The first steps after the trigger get them.
+- **From another step.** An agent hands its finished files on, and the next step gets them by itself. Tell the agent in its prompt which files to hand on, such as "Save the report as report.pdf and hand it on". Files it does not hand on stay in its folder.
+
+Approval, Condition and other steps in between pass the files along. To reach a step further back, type `{{` in the prompt and pick its `files`, such as `{{steps.draft.files}}`, or `{{trigger.files}}` for the run's own.
+
+LLM and Condition steps read images only, up to 10. The run marks other files **Not read by this step** and still passes them on. An agent can hand on only files in its chat's folder. Agents on a local model and remote agents can't hand files on.
+
+A run lists each step's **Files in** and **Files handed on**. A file can be up to 25 MB, a step holds up to 10 of its own, and at most 50 can reach one step.
+
 ## The Off and On switch
 
 The switch matters for workflows that start by themselves: a schedule, a webhook or an event. An Off workflow never starts on its own, but you can still run it by hand. In the editor, the switch is saved with your other changes. The switch in the Workflows list applies at once.

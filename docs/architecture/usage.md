@@ -7,3 +7,5 @@
 AG-UI prices optional terminal usage once per round, then adds the rounds. The table in `pricing.ts` uses standard API rates for known model IDs. Per-request context tiers, subscriptions and tool charges can differ. Usage labels these amounts as estimates and keeps unpriced token counts. The four engines can omit usage, so their spend-cap capability stays off. See [Spend caps](spend-caps.md).
 
 **Wrapped.** `wrappedUsage(from, to)` hands ZumiBot Wrapped its usage facts (windowed exact runs as turns, the rest as spend, user-message times), website chats left out; see [Wrapped](wrapped.md).
+
+**Glance spend.** Spent today reads this same total, including website chats, from local midnight in `capsTimeZone`, rounded to USD cents. Running turn costs can land only at turn end. The server caches spend per day until `usage:changed` or a new day; its minute tick catches midnight without other activity. Failed reads produce no snapshot. See [Glance](glance.md).

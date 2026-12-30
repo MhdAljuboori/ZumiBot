@@ -1,3 +1,4 @@
+import { parseFiles } from '@zumibot/shared/automationFiles'
 import { parseSpendCap } from '@zumibot/shared/spendCaps'
 import { GROUP_MIN_MEMBERS, ROLE_MAX_CHARS } from '@zumibot/shared/types'
 import { JEV_CONDITION_MAX } from '@zumibot/shared/jev'
@@ -130,7 +131,10 @@ export function parseRoutineInput(v: unknown): RoutineInput {
   if (x.quiet !== undefined && typeof x.quiet !== 'boolean') throw new TypeError('quiet must be a boolean')
   if (x.endsAt !== undefined && x.endsAt !== null && (typeof x.endsAt !== 'number' || !Number.isFinite(x.endsAt)))
     throw new TypeError('endsAt must be a number or null')
+  const files = parseFiles(x.files)
+  if (x.quiet === true && target.kind === 'chat' && files.length) throw new TypeError("A quiet routine can't hold files")
   return {
+    ...(files.length ? { files } : {}),
     id: id as string | null,
     name,
     enabled: x.enabled,

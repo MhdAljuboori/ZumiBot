@@ -256,9 +256,10 @@ describe('a lost answer', () => {
         pc.fault = (w, m, r) => w === when && m === method && r.endsWith(route) && lost++ === 0
         await move()
         await until(async () => expect(pc.transfers.ofChat(work.id)).toBeNull())
+        // A cancelled transfer is recorded a moment before its chat is unlocked.
+        await until(async () => expect(Number(await usable(pc)) + Number(await usable(vps))).toBe(1))
         await stop()
         expect(lost).toBeGreaterThan(0)
-        expect(Number(await usable(pc)) + Number(await usable(vps))).toBe(1)
       })
 
   for (const when of ['before', 'after'] as const)

@@ -742,3 +742,11 @@ describe('mentions inside fromPortable*', () => {
     expect(input.target).toMatchObject({ members: ['coder-2', 'b'], role: 'Lead: @coder-2' })
   })
 })
+
+it('leaves workflow files out of exported and imported packs', () => {
+  const file = { id: 'upload', name: 'brief.txt', mime: 'text/plain', size: 2, kind: 'file' as const }
+  const { p } = build(wf([agentStep({ files: [file] })]))
+  expect(stepOf(p, 's1')).not.toHaveProperty('files')
+  const parsed = parsePortableWorkflow({ ...p, steps: p.steps.map((s) => (s.id === 's1' ? { ...s, files: [file] } : s)) })
+  expect(stepOf(parsed, 's1')).not.toHaveProperty('files')
+})

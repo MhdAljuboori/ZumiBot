@@ -17,6 +17,7 @@ const SHARED = [
   'agentPackPortable',
   'agentPackReview',
   'agui',
+  'automationFiles',
   'automations',
   'browser',
   'browserRecording',

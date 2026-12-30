@@ -1,3 +1,4 @@
+import { stagedUploads } from '../state/fileField'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { jevActive } from '@zumibot/shared/jev'
@@ -23,7 +24,7 @@ import { chatStepTitle } from '../state/workflowChat'
 import { roomTitleOf } from '../state/workflowRoom'
 import { useDismiss } from '../useDismiss'
 import { useConnected } from '../useConnected'
-import { dirty as isDirty, newWorkflow, removeEdge, removeItems, removeStep, replaceActions, snap } from '../state/workflowCanvas'
+import { dirty as isDirty, newWorkflow, randomId, removeEdge, removeItems, removeStep, replaceActions, snap } from '../state/workflowCanvas'
 import {
   adoptClean,
   adoptSaved,
@@ -132,6 +133,17 @@ export function WorkflowEditor(p: Props) {
   const [selected, setSelected] = useState<Selection | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [saving, setSaving] = useState(false)
+  const [clipOwner] = useState(randomId)
+  const [filesBusy, setFilesBusy] = useState(false)
+  const filesBusyRef = useRef(false)
+  filesBusyRef.current = filesBusy
+  const [uploads] = useState(() => stagedUploads((id) => void api.attachments.discard(id).catch(() => undefined)))
+  useEffect(() => {
+    uploads.open()
+    return () => {
+      if (!savePending.current) uploads.close()
+    }
+  }, [uploads])
   const [runOpen, setRunOpen] = useState(false)
   const [runInput, setRunInput] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
@@ -484,6 +496,7 @@ export function WorkflowEditor(p: Props) {
     }
     // A group an edit broke is ungrouped here, as the server would do it anyway, and the notice says which and why.
     const dropped = brokenGroups(d)
+    if (filesBusyRef.current) return null
     savePending.current = true
     setSaving(true)
     try {
@@ -493,6 +506,7 @@ export function WorkflowEditor(p: Props) {
       const from = restoredFrom.current
       const input = { ...(dropped.length > 0 ? dropBrokenGroups(d) : d), id: d.id ?? draftHookId.current }
       const w = await api.workflows.save(input, from !== null ? { restoredFrom: from } : undefined)
+      uploads.kept(w.steps.flatMap((s) => ('files' in s ? (s.files ?? []) : [])))
       const unusedHookId = draftHookId.current
       draftHookId.current = null // the saved workflow now owns it
       if (unusedHookId !== null && unusedHookId !== w.id) {
@@ -533,6 +547,7 @@ export function WorkflowEditor(p: Props) {
       return null
     } finally {
       savePending.current = false
+      if (unmounted.current) uploads.close()
       if (unmounted.current) dropDraftHook()
       if (!unmounted.current) setSaving(false)
     }
@@ -569,7 +584,7 @@ export function WorkflowEditor(p: Props) {
       const pt = typeof atPointer === 'object' ? atPointer : atPointer ? (canvas.current?.pointer() ?? null) : null
       const at = pt ? { x: snap(pt.x), y: snap(pt.y) } : null
       edit((d) => {
-        const r = pasteClip(d, clip, at)
+        const r = pasteClip(d, clip, at, undefined, clip.workflowId === clipOwner ? clipOwner : (d.id ?? clipOwner))
         if ('error' in r) {
           error = r.error
           return d
@@ -618,7 +633,7 @@ export function WorkflowEditor(p: Props) {
     const onCopy = (e: ClipboardEvent): void => {
       if (e.defaultPrevented || !ours() || !e.clipboardData) return
       if (window.getSelection()?.toString()) return // text selected in a panel: the browser copies it
-      const clip = copyClip(draftRef.current, selectedRef.current, collapsedRef.current)
+      const clip = copyClip(draftRef.current, selectedRef.current, collapsedRef.current, draftRef.current.id ?? clipOwner)
       if (!clip) return
       e.clipboardData.setData('text/plain', clipText(clip))
       e.preventDefault()
@@ -782,7 +797,7 @@ export function WorkflowEditor(p: Props) {
       }
       if (act === 'duplicate') {
         e.preventDefault() // Ctrl+D would bookmark the page
-        const clip = copyClip(draftRef.current, selectedRef.current, collapsedRef.current)
+        const clip = copyClip(draftRef.current, selectedRef.current, collapsedRef.current, draftRef.current.id ?? clipOwner)
         if (clip) pasteInto(clip) // the system clipboard stays as it was
         return
       }
@@ -815,7 +830,7 @@ export function WorkflowEditor(p: Props) {
       const whole = (g: NonNullable<typeof group>): Selection | null =>
         collapsedRef.current.has(g.id) ? { kind: 'group', id: g.id } : itemsSelection({ steps: g.steps, notes: g.notes })
       const copyOut = (s: Selection | null, cut: boolean): void => {
-        const clip = copyClip(draftRef.current, s, collapsedRef.current)
+        const clip = copyClip(draftRef.current, s, collapsedRef.current, draftRef.current.id ?? clipOwner)
         if (!clip) return
         // The system clipboard too, so a paste in another tab works; a browser that refuses leaves Ctrl+V as the way.
         void navigator.clipboard?.writeText(clipText(clip)).catch(() => undefined)
@@ -840,7 +855,7 @@ export function WorkflowEditor(p: Props) {
           if (group) copyOut(whole(group), false)
           return
         case 'duplicate': {
-          const clip = copyClip(draftRef.current, sel, collapsedRef.current)
+          const clip = copyClip(draftRef.current, sel, collapsedRef.current, draftRef.current.id ?? clipOwner)
           if (clip) pasteInto(clip)
           return
         }
@@ -923,20 +938,23 @@ export function WorkflowEditor(p: Props) {
       })
   }
 
-  const startRun = async (input: string): Promise<void> => {
-    setRunOpen(false)
+  const startRun = async (input: string, fileIds: string[]): Promise<boolean> => {
+    if (filesBusyRef.current) return false
     setRunInput(input)
     let id = draftRef.current.id
     if (id === null || settle()) {
       const saved = await save()
-      if (!saved) return
+      if (!saved) return false
       id = saved.id
     }
     try {
-      const r = await api.workflows.run(id, input === '' ? undefined : input)
+      const r = await api.workflows.run(id, input === '' ? undefined : input, fileIds)
+      if (r.status === 'failed' && r.failed.length === 0) throw new Error(r.error ?? 'Could not start workflow')
       if (!unmounted.current) setNotice({ tone: 'info', text: 'Run started.', runId: r.id })
+      return true
     } catch (e) {
       if (!unmounted.current) setNotice({ tone: 'error', text: refusalText(errorMessage(e), problemsRef.current, false) })
+      throw e
     }
   }
 
@@ -1017,8 +1035,9 @@ export function WorkflowEditor(p: Props) {
       hasSample={latest !== null}
       willSave={draft.id === null || unsaved}
       problems={problems.length}
+      disabled={filesBusy}
       initialInput={runInput}
-      onRun={(input) => void startRun(input)}
+      onRun={startRun}
       onClose={() => setRunOpen(false)}
     />
   )
@@ -1047,7 +1066,13 @@ export function WorkflowEditor(p: Props) {
               <span className="rt-switch-dot" />
               <span className="rt-switch-text">{baseline.enabled ? 'On' : 'Off'}</span>
             </button>
-            <button type="button" className="btn" data-testid="wf-run" disabled={draft.id === null} onClick={() => setRunOpen(true)}>
+            <button
+              type="button"
+              className="btn"
+              data-testid="wf-run"
+              disabled={filesBusy || draft.id === null}
+              onClick={() => setRunOpen(true)}
+            >
               <RoutineIcon name="play" />
               Run workflow
             </button>
@@ -1120,6 +1145,9 @@ export function WorkflowEditor(p: Props) {
       <StepInspector
         key={selStep.id}
         draft={draftHookId.current ? { ...draft, id: draft.id ?? draftHookId.current } : draft}
+        staged={uploads}
+        filesBusy={filesBusy}
+        onFilesBusy={setFilesBusy}
         step={selStep}
         problems={problems.filter((x) => x.stepId === selStep.id).map((x) => x.text)}
         agents={p.agents}
@@ -1229,7 +1257,7 @@ export function WorkflowEditor(p: Props) {
           <span className="rt-switch-dot" />
           <span className="rt-switch-text">{draft.enabled ? 'On' : 'Off'}</span>
         </button>
-        <button type="button" className="btn" data-testid="wf-run" onClick={() => setRunOpen(true)}>
+        <button type="button" className="btn" data-testid="wf-run" disabled={filesBusy} onClick={() => setRunOpen(true)}>
           <RoutineIcon name="play" />
           Run workflow
         </button>
@@ -1238,7 +1266,7 @@ export function WorkflowEditor(p: Props) {
           className="btn primary"
           data-testid="wf-save"
           data-tip="Save (Ctrl+S)"
-          disabled={saving || (!unsaved && draft.id !== null)}
+          disabled={filesBusy || saving || (!unsaved && draft.id !== null)}
           onClick={() => void save()}
         >
           {saving ? 'Saving…' : 'Save'}

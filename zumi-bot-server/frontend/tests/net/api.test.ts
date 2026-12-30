@@ -223,7 +223,7 @@ describe('createApi', () => {
     await api.workflows.save(input)
     await api.workflows.remove('w1')
     await api.workflows.setEnabled('w1', true)
-    await api.workflows.run('w1', 'hi')
+    await api.workflows.run('w1', 'hi', ['f1'])
     await api.workflows.stop('r1')
     await api.workflows.retry('r1', 'v1')
     await api.workflows.approve('r1', 'v1', true, 'text', 'note')
@@ -236,7 +236,7 @@ describe('createApi', () => {
       ['workflows:save', [input]],
       ['workflows:remove', ['w1']],
       ['workflows:setEnabled', ['w1', true]],
-      ['workflows:run', ['w1', 'hi']],
+      ['workflows:run', ['w1', 'hi', ['f1']]],
       ['workflows:stop', ['r1']],
       ['workflows:retry', ['r1', 'v1']],
       ['workflows:approve', ['r1', 'v1', true, 'text', 'note']],

@@ -26,6 +26,7 @@ describe('SettingsStore', () => {
       autoskill: true,
       welcomeBack: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
+      autoArchiveDays: 0,
       worktreeFolders: []
     })
   })
@@ -69,6 +70,7 @@ describe('SettingsStore', () => {
       autoskill: true,
       welcomeBack: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
+      autoArchiveDays: 0,
       worktreeFolders: []
     })
   })
@@ -78,6 +80,16 @@ describe('SettingsStore', () => {
     await s.renameAgent('a', 'b')
     expect((await s.get()).lastFolderByAgent).toEqual({ b: '/x' })
   })
+  it('keeps an offered auto-archive time and reads any other as Off', async () => {
+    const st = new SettingsStore(dir)
+    await st.set({ autoArchiveDays: 30 })
+    expect((await new SettingsStore(dir).get()).autoArchiveDays).toBe(30)
+    for (const bad of [5, '30', -7, null]) {
+      await fs.writeFile(join(dir, 'settings.json'), JSON.stringify({ autoArchiveDays: bad }))
+      expect((await new SettingsStore(dir).get()).autoArchiveDays).toBe(0)
+    }
+  })
+
   it('corrupt file falls back to defaults', async () => {
     await fs.writeFile(join(dir, 'settings.json'), '{oops')
     expect(await new SettingsStore(dir).get()).toEqual({
@@ -92,6 +104,7 @@ describe('SettingsStore', () => {
       autoskill: true,
       welcomeBack: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
+      autoArchiveDays: 0,
       worktreeFolders: []
     })
   })
@@ -111,6 +124,7 @@ describe('SettingsStore', () => {
       autoskill: true,
       welcomeBack: true,
       keepWarm: { roomHours: 12, chatHours: 2 },
+      autoArchiveDays: 0,
       worktreeFolders: []
     })
   })
@@ -188,6 +202,7 @@ describe('SettingsStore', () => {
         autoskill: true,
         welcomeBack: true,
         keepWarm: { roomHours: 12, chatHours: 2 },
+        autoArchiveDays: 0,
         worktreeFolders: []
       })
     }

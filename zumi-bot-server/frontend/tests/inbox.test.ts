@@ -1,3 +1,7 @@
+import { pendingFromItems } from '../src/state/resync'
+import { askingOf } from '@zumibot/shared/todos'
+import { isDue } from '@zumibot/shared/reminders'
+import type { AutoskillSuggestion } from '@zumibot/shared/autoskill'
 import { describe, expect, it } from 'vitest'
 import type { ChatItem, ChatMeta } from '@zumibot/shared/types'
 import type { CoachEntry } from '@zumibot/shared/coach'
@@ -894,4 +898,51 @@ describe('held peer replies in the Inbox', () => {
     expect(answeredText(e, 'done')).toBe('✓ Sent to bob · @Reviewer')
     expect(answeredText(e, 'cancelled')).toBe('✗ Declined for bob · @Reviewer')
   })
+})
+
+it('Glance parity: every Waiting source, own cards per running chat rather than asker roll-ups', () => {
+  const requests = ['vault-approval', 'screen-request', 'tab-request', 'input-request'].map(
+    (type, n) => ({ type, id: `request${n}`, ts: 10 + n, request: { status: 'pending' } }) as ChatItem
+  )
+  const items = [card('approval', 1), handoff('handoff', 2), peerReply('reply', 3), ...requests]
+  const chats = [
+    chat('a', 'asker', { inFlight: true }),
+    chat('b', 'helper', { inFlight: true, asked: { from: 'a', by: 'asker', fromTitle: 'A' } as ChatMeta['asked'] })
+  ]
+  const cards = [
+    {
+      id: 'todo',
+      text: 'Task',
+      removed: null,
+      done: null,
+      task: { agent: 'helper' },
+      questions: [{ id: 'q', text: 'Which?', at: 5, answer: null }]
+    }
+  ] as TodoItem[]
+  const coach = [coachEntry('coach')]
+  const reminders = [reminder('due')]
+  const autoskill = [{ id: 'skill', name: 'Skill', status: 'pending', createdAt: 6 }] as AutoskillSuggestion[]
+  const approvals = [wfApproval('visit', 4)]
+  const entries = waitingEntries({
+    chats,
+    pendingByChat: { a: items.length, b: items.length },
+    itemsOf: (id) => (id === 'b' ? items : []),
+    cards,
+    coach,
+    reminders,
+    autoskill,
+    approvals
+  })
+  const ownCards = chats.filter((c) => c.inFlight).reduce((n, c) => n + pendingFromItems(c.id === 'b' ? items : []), 0)
+  const server =
+    ownCards +
+    approvals.length +
+    askingOf(cards).length +
+    coach.filter((c) => c.proposal.status === 'pending').length +
+    reminders.filter(isDue).length +
+    autoskill.filter((s) => s.status === 'pending').length
+  expect(entries).toHaveLength(server)
+  expect(new Set(entries.map((e) => e.kind))).toEqual(
+    new Set(['card', 'handoff', 'peerReply', 'request', 'workflow', 'todo', 'coach', 'reminder', 'autoskill'])
+  )
 })

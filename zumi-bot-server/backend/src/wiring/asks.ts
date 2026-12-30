@@ -54,7 +54,7 @@ export async function wireAsks(ctx: Pick<WiringContext, 'undo' | 'now'>, needs: 
         side: (...a) => needs.peers().client.side(...a)
       }
     },
-    remotePending: (chatId, key, n, agent) => needs.chatService().setRemotePending(chatId, key, n, agent),
+    remotePending: (chatId, key, n, agent) => needs.chatService().setRemotePending(chatId, key, n, agent, true),
     holdReply: (chatId, o) => peerReplies.hold(chatId, o),
     side: (id, o) => needs.side().askFrom(id, o),
     push: needs.push,

@@ -79,6 +79,8 @@ const KEY_EXCLUDE = '/vault.key*'
 // vault key that seals it is: never pulled, never pushed.
 // web-pick.json (the user's Chromes that may send picks to that machine, as token hashes) is per machine: each pairs for itself.
 // remembering.json (Remembered threads settings, read points, delivery log, held findings and probe spend) is per machine: never pulled, never pushed.
+// The phone widgets' tokens (hashes) of that machine: never synced, and never in a backup, which could bring a revoked one back.
+const GLANCE_EXCLUDE = '/glance-tokens.json'
 const PULL_EXCLUDES = [
   ...LOCAL_ONLY_EXCLUDES.map((p) => `/${p}/`),
   'server.lock',
@@ -92,6 +94,7 @@ const PULL_EXCLUDES = [
   '/channel-tokens.json',
   '/peers.json',
   '/web-pick.json',
+  GLANCE_EXCLUDE,
   '/remembering.json',
   '*.pre-rename',
   KEY_EXCLUDE
@@ -262,7 +265,28 @@ function laterTimes(a, b) {
   }
   const mark = (b.mark?.at ?? -Infinity) > (a.mark?.at ?? -Infinity) ? b.mark : a.mark
   if (mark) out.mark = mark
-  return out
+  return { ...out, ...joinAutoArchive(a, b, out) }
+}
+
+const DAY_MS = 86_400_000
+const isArchived = (c) => (c.archivedAt ?? 0) > (c.unarchivedAt ?? 0)
+const byHand = (c) => isArchived(c) && c.autoArchived?.at !== c.archivedAt
+
+/**
+ * An auto-archive (shared/src/autoArchive.ts) was decided from one side's times alone. The mark goes with the archive it
+ * names, never with the newer side; and the archive is undone when the other side did not know of it and the chat was in
+ * use, or unread, there: the user never chose to hide it.
+ */
+function joinAutoArchive(a, b, times) {
+  const from = [a, b].find((c) => c.autoArchived && c.autoArchived.at === times.archivedAt)
+  if (!from || byHand(a) || byHand(b)) return {}
+  const autoArchived = from.autoArchived
+  const other = from === a ? b : a
+  if (!isArchived(times) || isArchived(other)) return { autoArchived }
+  const used = Math.max(other.updatedAt ?? 0, other.replyAt ?? 0, other.seenAt ?? 0, other.unarchivedAt ?? 0, other.mark?.at ?? 0)
+  const unread = Math.max(times.replyAt ?? 0, times.mark?.at ?? 0) > (times.seenAt ?? 0)
+  const quiet = used <= autoArchived.at - autoArchived.days * DAY_MS && !unread
+  return quiet ? { autoArchived } : { autoArchived, unarchivedAt: autoArchived.at + 1 }
 }
 
 /** Same chat and same older side give the same id, so a run that failed after the merge never makes a second copy. */
@@ -312,7 +336,7 @@ export function mergeChats(localChats, vpsChats, items, versions = () => null, n
     const moved = c.teleport !== undefined || v.teleport !== undefined
     const oneLocked = isLocked(c) !== isLocked(v)
     const vpsNewer = oneLocked ? isLocked(c) : (v.updatedAt ?? 0) > (c.updatedAt ?? 0)
-    const { replyAt: _r, seenAt: _s, mark: _m, archivedAt: _a, unarchivedAt: _u, ...winner } = vpsNewer ? v : c
+    const { replyAt: _r, seenAt: _s, mark: _m, archivedAt: _a, unarchivedAt: _u, autoArchived: _aa, ...winner } = vpsNewer ? v : c
     const joined = {
       ...winner,
       ...(c.private || v.private ? { private: true } : {}),
@@ -1542,7 +1566,7 @@ export async function sync({
       'mkdir -p -m 700 "$B"',
       'chmod 700 "$B"',
       'mkdir -p ~/.claude/agents ~/.claude/skills ~/.claude/projects ~/.claude/file-history ~/.claude/agent-memory',
-      `[ ! -d ~/${DATA} ] || rsync -a --exclude=control.sock ${shq(`--exclude=${KEY_EXCLUDE}`)} ${LOCAL_ONLY_EXCLUDES.map((p) => `--exclude=/${p}/`).join(' ')} ~/${DATA}/ "$B/zumibot-data/"`,
+      `[ ! -d ~/${DATA} ] || rsync -a --exclude=control.sock --exclude=${GLANCE_EXCLUDE} ${shq(`--exclude=${KEY_EXCLUDE}`)} ${LOCAL_ONLY_EXCLUDES.map((p) => `--exclude=/${p}/`).join(' ')} ~/${DATA}/ "$B/zumibot-data/"`,
       'for f in agents history.jsonl CLAUDE.md; do [ ! -e ~/.claude/$f ] || cp -a ~/.claude/$f "$B/"; done'
     ].join('\n')
   )

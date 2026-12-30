@@ -1,3 +1,4 @@
+import { outFiles } from './workflowFiles'
 import { reachableFrom } from './workflowGraph'
 import { RUN_VISITS_MAX, STEP_VISITS_MAX, failureText, haltingFailure } from './workflows'
 import type { Delivery, Visit, WorkflowRun } from './workflows'
@@ -16,9 +17,11 @@ export function newState(snapshot: WorkflowRun['snapshot']): EngineState {
 export function deliver(s: EngineState, visit: Visit): EngineState {
   const inbox = { ...s.inbox }
   const text = visit.status === 'failed' ? failureText(visit) : (visit.output ?? '')
+  const step = s.snapshot.steps.find((s) => s.id === visit.stepId)
+  const files = step ? outFiles(step, visit) : []
   for (const e of s.snapshot.edges) {
     if (e.from !== visit.stepId || e.port !== visit.port) continue
-    inbox[e.to] = [...(own(inbox, e.to) ?? []), { edgeId: e.id, from: visit.stepId, text }]
+    inbox[e.to] = [...(own(inbox, e.to) ?? []), { edgeId: e.id, from: visit.stepId, text, ...(files.length ? { files } : {}) }]
   }
   return { ...s, inbox }
 }

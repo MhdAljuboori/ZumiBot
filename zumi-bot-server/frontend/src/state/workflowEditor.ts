@@ -268,7 +268,8 @@ export function templateFields(w: Pick<WorkflowInput, 'steps' | 'trigger'>, step
   if (own?.kind === 'foreach') out.push('item', 'item.number', 'item.total')
   // The vault key, only where the engine fills it: an HTTP step that picked one.
   if (own?.kind === 'http' && own.key) out.push('key')
-  for (const s of w.steps) if (s.id !== stepId && s.kind !== 'trigger') out.push(`steps.${s.handle}.output`)
+  for (const s of w.steps) if (s.id !== stepId && s.kind !== 'trigger') out.push(`steps.${s.handle}.output`, `steps.${s.handle}.files`)
+  out.push('trigger.files')
   if (w.trigger.kind !== 'schedule') out.push('trigger.text')
   if (w.trigger.kind === 'webhook' && sample) for (const f of fieldList(sample)) out.push(`trigger.${f.path}`)
   // An event's fields are known up front: the sample call stands in for the test call a webhook has.

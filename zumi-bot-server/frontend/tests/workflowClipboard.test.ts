@@ -355,3 +355,28 @@ describe('rewriteHandles', () => {
     ).toBe('{{steps.c.output}} {{steps.b.output}}')
   })
 })
+
+it('keeps files within a workflow and drops them across workflow keys', () => {
+  const file = { id: 'upload', name: 'brief.txt', mime: 'text/plain', size: 2, kind: 'file' as const }
+  const source = { ...w, id: 'source', steps: w.steps.map((s) => (s.id === 'a' ? ({ ...s, files: [file] } as Step) : s)) }
+  const clip = parseClip(clipText(copyClip(source, { kind: 'step', id: 'a' }, new Set())!))!
+  const same = pasteClip(source, clip, null, seq('same'))
+  const other = pasteClip({ ...w, id: 'other' }, clip, null, seq('other'))
+  if ('error' in same || 'error' in other) throw new Error('paste failed')
+  expect(same.w.steps.at(-1)).toHaveProperty('files', [file])
+  expect(other.w.steps.at(-1)).not.toHaveProperty('files')
+})
+
+it('rewrites file and output handles in a single pass', async () => {
+  const { rewriteHandles } = await import('../src/state/workflowCanvas')
+  const step = {
+    id: 's',
+    kind: 'agent',
+    name: 'S',
+    handle: 's',
+    agent: 'a',
+    cwd: '',
+    prompt: '{{steps.old.files}} {{steps.old.output}}'
+  } as import('@zumibot/shared/workflows').Step
+  expect(rewriteHandles(step, new Map([['old', 'new']]))).toMatchObject({ prompt: '{{steps.new.files}} {{steps.new.output}}' })
+})

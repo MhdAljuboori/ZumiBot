@@ -82,10 +82,11 @@ export interface RoutineAuthoring {
   limitPolicy: LimitPolicy
   missedPolicy: MissedPolicy
   sessionPolicy: SessionPolicy
+  files?: string[]
   spendCap?: number // USD a run may spend; absent = no cap
 }
 // section and command are the editor's picks: the format never carries them.
-type Unplaced<T> = T extends unknown ? Omit<T, 'id' | 'x' | 'y' | 'section' | 'command'> : never
+type Unplaced<T> = T extends unknown ? Omit<T, 'id' | 'x' | 'y' | 'section' | 'command' | 'files'> & { files?: string[] } : never
 // A get shows a Browser step's actions as sentences (read-only): the stored ones hold vault item ids.
 type Viewed<T> = T extends { kind: 'browser' } ? Omit<T, 'actions'> & { actions: string[] } : T
 export type StepAuthoring = Viewed<Unplaced<Exclude<Step, { kind: 'trigger' }>>>
@@ -164,7 +165,7 @@ const ROUTINE_KEYS = [
   'spendCap'
 ]
 // path: what routine_get adds. command: the editor's `/` pick, which Zumi Bot never sets; a leading /name resolves at run time.
-const ROUTINE_QUIET = ['path', 'command']
+const ROUTINE_QUIET = ['path', 'command', 'files']
 const ROUTINE_TRIGGERS: Record<string, readonly string[]> = {
   schedule: ['kind', 'schedule'],
   manual: ['kind'],
@@ -215,6 +216,7 @@ export function routineToAuthoring(r: Routine): RoutineAuthoring {
       ? { kind: 'webhook', ...(r.trigger.condition ? { condition: r.trigger.condition } : {}) }
       : structuredClone(r.trigger)
   return {
+    ...(r.files?.length ? { files: r.files.map((a) => a.name) } : {}),
     id: r.id,
     updatedAt: r.updatedAt,
     name: r.name,
@@ -575,13 +577,17 @@ export function workflowFromAuthoring(raw: unknown, before: Workflow | null, ctx
     const fields = FIELDS[kind]
     exact(
       o,
-      ['handle', 'name', 'kind', ...Object.keys(fields)],
+      ['handle', 'name', 'kind', 'files', ...Object.keys(fields)],
       `${what} (${kind})`,
       kind === 'room' ? ROOM_QUIET : kind === 'http' ? HTTP_QUIET : kind === 'browser' ? BROWSER_QUIET : []
     )
     const old = oldByHandle.get(handle)
     const name = given(o.name) ? text(NAME_MAX)(o.name, `${what}: name`) : handle
     const step: Draft = { id: '', handle, name, kind, ...stepDefaults(kind) }
+    const oldFiles = old && 'files' in old ? (old.files ?? []) : []
+    if (o.files !== undefined && JSON.stringify(o.files) !== JSON.stringify(oldFiles.map((a) => a.name)))
+      throw new Error('Files are attached in the editor. Keep the file list unchanged.')
+    if (old?.kind === kind && oldFiles.length) step.files = oldFiles
     // A room built from agents has no template: the two shapes never mix, and role and folder belong to the first.
     const sentMembers = kind === 'room' && given(o.members)
     if (sentMembers && !blank(o.room)) throw new Error(`${what}: give a room or members, not both`)
@@ -752,6 +758,10 @@ export function workflowToAuthoring(w: Workflow, itemName: ItemNameOf = () => nu
       )
         continue
       // Every text field, as the canvas's rehandle does, so a new template field is covered without a list.
+      if (k === 'files') {
+        out.files = ('files' in s ? (s.files ?? []) : []).map((a) => a.name)
+        continue
+      }
       out[k] = typeof v === 'string' && k !== 'handle' && k !== 'kind' && old !== TRIGGER ? renameHandle(v, old, TRIGGER) : v
     }
     if (s.kind === 'browser') out.actions = s.actions.map((a) => actionText(a, (id) => itemName(id, s.agent)))

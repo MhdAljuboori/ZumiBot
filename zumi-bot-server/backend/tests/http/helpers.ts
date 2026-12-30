@@ -46,6 +46,7 @@ export async function startRig(
     onDisconnect?(id: string): void
     hooks?: AppServerOptions['hooks']
     peer?: AppServerOptions['peer']
+    glance?: AppServerOptions['glance']
     webPick?: AppServerOptions['webPick']
     panel?: AppServerOptions['panel']
     embed?: AppServerOptions['embed']
@@ -91,6 +92,7 @@ export async function startRig(
     webDir,
     hooks: o.hooks,
     peer: o.peer,
+    glance: o.glance,
     webPick: o.webPick,
     panel: o.panel,
     embed: o.embed,

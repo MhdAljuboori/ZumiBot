@@ -391,13 +391,17 @@ html.typing-hold .tab-bar,
     align-items: flex-start;
     gap: 0;
   }
-  /* A reply's buttons wrap to a second line on a narrow column instead of pushing the bubble past the screen's
-     edge. */
+  /* A reply's buttons stay on one line: on a narrow column they get narrower (never shorter) instead of wrapping or
+     pushing the bubble past the screen's edge. */
   .msg-actions {
     opacity: 1;
     margin-left: 2px;
-    flex-wrap: wrap;
+    gap: 0;
     min-width: 0;
+  }
+  .msg-actions > .msg-action {
+    flex: 0 1 auto;
+    min-width: 20px;
   }
   /* A user message's buttons sit under its bubble, to the right. */
   .user-msg-row {
@@ -421,8 +425,8 @@ html.typing-hold .tab-bar,
     align-items: center;
     gap: 4px 6px;
   }
-  /* The buttons' column may shrink below their one-line width (they wrap); the time keeps its width; a spare fr column
-     takes the rest, so the bubble spanning all three still gets the full width. */
+  /* The buttons' column may shrink below their full width (they get narrower); the time keeps its width; a spare fr
+     column takes the rest, so the bubble spanning all three still gets the full width. */
   .msg:has(> .msg-row > .msg-actions) {
     grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr);
     justify-items: start;
@@ -446,8 +450,11 @@ html.typing-hold .tab-bar,
   }
   .msg > .msg-row > .msg-actions {
     grid-column: 1;
+    /* Shrink-to-fit stops at the buttons' full width without it, and they would run under the time. Less its left
+       margin (studio.css). */
+    max-width: calc(100% - 17px + (var(--msg-action, 28px) - 16px) / 2);
   }
-  /* Centered on the buttons' first line (14px line height), so it stays put when they wrap to a second. */
+  /* Centered on the buttons (14px line height). */
   .msg > .msg-time {
     grid-column: 2;
     align-self: start;

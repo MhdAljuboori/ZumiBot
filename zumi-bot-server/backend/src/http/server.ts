@@ -1,3 +1,4 @@
+import { GLANCE_API } from '@zumibot/shared/glance'
 import type { BrowserFiles } from '../core/browser/browserFiles'
 import { AUDIT_EXPORT_ROUTE, handleAuditExport, type AuditExportSource } from './auditExport'
 import { serveBrowserFile } from './browserFiles'
@@ -11,7 +12,7 @@ import { DESKTOP_FRAME_BYTES, type DesktopHub } from './desktopSocket'
 import { PREVIEW_ENDED_TEXT, parsePreviewHost, type PreviewHostConfig } from '@zumibot/shared/preview'
 import type { PreviewService } from '../core/previews/previewService'
 import { serveTlsAsk, servePreview, upgradePreview } from './preview'
-import { SHARED_PARAM, SHARE_TARGET_PATH, chatIdFromPath, loginPath } from '@zumibot/shared/appPaths'
+import { GLANCE, SHARED_PARAM, SHARE_TARGET_PATH, chatIdFromPath, loginPath } from '@zumibot/shared/appPaths'
 import { CLOSE_SIGNED_OUT } from '@zumibot/shared/rpc'
 import { MINIAPP_FRAME_PATH } from '@zumibot/shared/miniApps'
 import type { SnapshotStore } from '../core/files/snapshotStore'
@@ -73,6 +74,8 @@ export interface AppServerOptions {
   panel?: PanelRoutes
   // The Chrome extension's own calls (/api/webpick/*): the extension calls with a bearer token and no cookie; the handler checks it itself.
   webPick?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>
+  // The phone widget's GET /api/glance: its own bearer token, checked by the handler. Absent (Local mode) = the gate answers.
+  glance?: (req: IncomingMessage, res: ServerResponse) => Promise<void>
   // Website embeds (/embed.js, /api/embed/*): visitors of other sites call with no cookie; the handler checks the key and Origin itself, and gets the whole path.
   embed?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<void>
   // Dictation: absent = the path is a plain 404.
@@ -155,6 +158,7 @@ export function createAppServer(o: AppServerOptions): http.Server {
     }
     // Before the gate too, and before the origin check: there is no cookie to ride on, so the bearer token is the only auth.
     if (o.peer && pathname.startsWith(PEER_PREFIX)) return o.peer(req, res, pathname.slice(PEER_PREFIX.length))
+    if (o.glance && pathname === GLANCE_API) return o.glance(req, res)
     if (o.webPick && pathname.startsWith(WEB_PICK_ROUTE)) return o.webPick(req, res, pathname.slice(WEB_PICK_ROUTE.length))
     // Before the gate: a fixed page with no data, loaded by a sandboxed frame.
     if (pathname === MINIAPP_FRAME_PATH) return serveMiniAppFrame(req, res)
@@ -190,7 +194,8 @@ export function createAppServer(o: AppServerOptions): http.Server {
       const raw = (req.url ?? '/').split('#')[0]!
       const q = raw.indexOf('?')
       const isSharedRoot = pathname === '/' && q !== -1 && new URLSearchParams(raw.slice(q + 1)).has(SHARED_PARAM)
-      const here = chatIdFromPath(pathname) !== null || isSharedRoot || (o.previews && PREVIEW_PATH.test(pathname)) ? raw : null
+      const here =
+        pathname === GLANCE || chatIdFromPath(pathname) !== null || isSharedRoot || (o.previews && PREVIEW_PATH.test(pathname)) ? raw : null
       res.writeHead(302, { Location: loginPath(here), 'Content-Length': 0 })
       res.end()
       return

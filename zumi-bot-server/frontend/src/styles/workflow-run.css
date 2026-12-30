@@ -377,6 +377,17 @@
 .wf-visit-part .wf-expand {
   margin-block: -5px;
 }
+/* A chat puts sent files on the user's side; a run lists them under their label. */
+.wf-visit-files .sent-attachments {
+  justify-content: flex-start;
+  max-width: 100%;
+}
+.wf-visit-files > .rt-hint {
+  margin: 4px 0 0;
+}
+.wf-audit-body .wf-visit-files {
+  margin-top: 8px;
+}
 .wf-expand-body .wf-expand-read {
   flex: 1;
   min-height: 0;

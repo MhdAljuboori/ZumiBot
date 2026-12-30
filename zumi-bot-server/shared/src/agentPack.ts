@@ -399,6 +399,7 @@ export interface ExportPlan {
 
 /** What will be shared, as the importer will see it. On `error` the review is empty. */
 export interface ExportPreview {
+  omitted?: string[]
   review: Omit<PackReview, 'token' | 'local' | 'defaults'>
   /** Labels of the files that hold the exporter's home folder or user name. */
   homeHits: string[]

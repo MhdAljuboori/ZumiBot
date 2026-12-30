@@ -11,7 +11,8 @@ import {
   todosFromPath,
   voiceFromPath,
   workflowsFromPath,
-  type SettingsSection
+  type SettingsSection,
+  isGlancePath
 } from './route'
 import { NO_FILTER, type BoardFilter } from './todoBoard'
 import type { TodoView } from './todoGrid'
@@ -79,6 +80,7 @@ export interface ParsedLocation {
   workflows: WorkflowsRoute | null
   apps: { appId: string | null } | null
   voice: VoicePageState | null
+  glance?: boolean // absent reads as false
   mission: MissionPageState | null
 }
 
@@ -116,6 +118,7 @@ export interface NavigationState {
   inboxOpenFilter: InboxOpenFilter | null
   // The voice conversation page, over the whole app (which stays mounted under it, so an open editor keeps its edits); `start`: the address asked it to begin.
   voicePage: VoicePageState | null
+  glancePage: boolean // /glance, over the whole app like Mission Control
   // Mission Control, over the whole app like the voice page (the app stays mounted, so Close finds everything as it was);
   // `popout` is the address of the pop-out window's page.
   missionPage: MissionPageState | null
@@ -140,6 +143,7 @@ export function parseLocation(pathname: string, search = ''): ParsedLocation {
     workflows: workflowsFromPath(pathname),
     apps: appsFromPath(pathname),
     voice: voiceFromPath(pathname, search),
+    glance: isGlancePath(pathname),
     mission: missionFromPath(pathname)
   }
 }
@@ -175,6 +179,7 @@ export function createInitialNavigationState(parsed: ParsedLocation, savedRailMo
     inboxFilter: 'all',
     inboxOpenFilter: null,
     voicePage: parsed.voice,
+    glancePage: parsed.glance === true,
     missionPage: parsed.mission,
     jump: null,
     shortcutSheet: false,
@@ -320,8 +325,8 @@ export function applyTogglePalette(state: NavigationState): NavigationState {
 
 /** Dismisses the narrow drawer and Mission Control overlay ahead of a guarded navigation. */
 export function applyDismissNavAndMission(state: NavigationState): NavigationState {
-  if (!state.navOpen && state.missionPage === null) return state
-  return { ...state, navOpen: false, missionPage: null }
+  if (!state.glancePage && !state.navOpen && state.missionPage === null) return state
+  return { ...state, glancePage: false, navOpen: false, missionPage: null }
 }
 
 // On a small screen Settings opened from the account open on their section list, which is their drawer.
@@ -711,6 +716,8 @@ export function popStateSavedMode(state: NavigationState, parsed: ParsedLocation
 
 /** Maps a browser `popstate` parsed location onto navigation slices. */
 export function applyPopState(state: NavigationState, parsed: ParsedLocation): NavigationState {
+  if (parsed.glance) return { ...state, glancePage: true, voicePage: null, missionPage: null }
+  if (state.glancePage) state = { ...state, glancePage: false }
   // The voice and Mission Control pages lie over the view they were opened from: Back to one, or away from it, only shows or hides the page.
   if (parsed.voice !== null || parsed.mission !== null) {
     if (sameVoicePage(state.voicePage, parsed.voice) && sameMissionPage(state.missionPage, parsed.mission)) return state
@@ -959,6 +966,7 @@ export interface NavigationStore {
   setTodosFilter(todosFilter: BoardFilter): void
   setInboxFilter(inboxFilter: InboxFilter): void
   setVoicePage(voicePage: VoicePageState | null): void
+  setGlancePage(open: boolean): void
   setMissionPage(missionPage: MissionPageState | null): void
   setJump(jump: JumpTarget | null): void
   setPalette(palette: boolean): void
@@ -1044,6 +1052,7 @@ export function createNavigationStore(deps: NavigationStoreDeps): NavigationStor
     setTodosFilter: (todosFilter) => set(applyTodosFilter(state, todosFilter)),
     setInboxFilter: (inboxFilter) => set(applyInboxFilter(state, inboxFilter)),
     setVoicePage: (voicePage) => set(applyVoicePage(state, voicePage)),
+    setGlancePage: (open) => set({ ...state, glancePage: open, navOpen: false }),
     setMissionPage: (missionPage) => set(applyMissionPage(state, missionPage)),
     setJump: (jump) => set(applyJump(state, jump)),
     setPalette: (palette) => set(applyPalette(state, palette)),

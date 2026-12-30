@@ -5,12 +5,22 @@ import { ROUTINE_CHAT_TITLE_MAX, defaultRunTitle } from '@zumibot/shared/routine
 import { isLocalAgent } from '@zumibot/shared/engine'
 import type { SidebarSection } from '@zumibot/shared/sidebarLayout'
 import { ROLE_MAX_CHARS, isGroup, type AgentSummary, type ChatMeta } from '@zumibot/shared/types'
+import { AUTOMATION_FILES_MAX, routineFilesKey } from '@zumibot/shared/automationFiles'
 import { api } from '../api'
+import type { StagedUploads } from '../state/fileField'
 import { memberAgents, membersLabel } from '../state/groupChat'
 import { keepPick } from '../state/commandInput'
-import { promptCommandAgents, routineGroupChats, shownSection, type RoutineDraft } from '../state/routineDraft'
+import {
+  promptCommandAgents,
+  quietBlocksFiles,
+  QUIET_FILES,
+  routineGroupChats,
+  shownSection,
+  type RoutineDraft
+} from '../state/routineDraft'
 import { useDismiss } from '../useDismiss'
 import { Caret } from './Caret'
+import { FileField } from './FileField'
 import { FolderPick } from './FolderPick'
 import { MemberStack } from './MemberStack'
 import { MembersMenu } from './MembersMenu'
@@ -30,11 +40,27 @@ interface Props {
   fields: string[] | null
   insertRef: RefObject<((path: string) => void) | null>
   onError: (e: unknown) => void
+  /** The saved routine, whose folder holds its files; null while it is new. */
+  routineId: string | null
+  uploads: StagedUploads
+  onFilesBusy: (busy: boolean) => void
 }
 
 const byRecent = (a: ChatMeta, b: ChatMeta): number => b.updatedAt - a.updatedAt
 
-export function SendPromptCard({ draft, agents, chats, sections, edit, fields, insertRef, onError }: Props) {
+export function SendPromptCard({
+  draft,
+  agents,
+  chats,
+  sections,
+  edit,
+  fields,
+  insertRef,
+  onError,
+  routineId,
+  uploads,
+  onFilesBusy
+}: Props) {
   const [membersOpen, setMembersOpen] = useState(false)
   const membersWrap = useRef<HTMLSpanElement>(null)
   const [promptTall, setPromptTall] = useState(false)
@@ -258,30 +284,41 @@ export function SendPromptCard({ draft, agents, chats, sections, edit, fields, i
       <div className="rt-fieldset">
         <span className="rt-label">Prompt</span>
         {/* Chips exist only for webhook routines; switching the trigger remounts the editor in the other mode. */}
-        <div className={promptTall ? 'rt-prompt-wrap tall' : 'rt-prompt-wrap'}>
-          <PromptField
-            key={fields === null ? 'plain' : 'chips'}
-            value={draft.prompt}
-            onChange={(prompt) => edit((d) => ({ ...d, prompt, command: keepPick(prompt, d.command) }))}
-            fields={fields}
-            insertRef={insertRef}
-            commandAgents={commandTarget.agents}
-            grouped={commandTarget.grouped}
-            pick={keepPick(draft.prompt, draft.command)}
-            onPick={(command) => edit((d) => ({ ...d, command }))}
-          />
-          <button
-            type="button"
-            className="rt-prompt-expand"
-            data-testid="prompt-expand"
-            aria-pressed={promptTall}
-            aria-label={promptTall ? 'Shrink prompt' : 'Expand prompt'}
-            data-tip={promptTall ? 'Shrink prompt' : 'Expand prompt'}
-            onClick={() => setPromptTall((t) => !t)}
-          >
-            <RoutineIcon name="expand" />
-          </button>
-        </div>
+        <FileField
+          files={draft.files ?? []}
+          savedKey={routineId === null ? null : routineFilesKey(routineId)}
+          max={AUTOMATION_FILES_MAX}
+          staged={uploads}
+          disabledReason={quietBlocksFiles(draft) ? QUIET_FILES : undefined}
+          onChange={(files) => edit((d) => ({ ...d, files }))}
+          onBusy={onFilesBusy}
+          testId="routine-files"
+        >
+          <div className={promptTall ? 'rt-prompt-wrap tall' : 'rt-prompt-wrap'}>
+            <PromptField
+              key={fields === null ? 'plain' : 'chips'}
+              value={draft.prompt}
+              onChange={(prompt) => edit((d) => ({ ...d, prompt, command: keepPick(prompt, d.command) }))}
+              fields={fields}
+              insertRef={insertRef}
+              commandAgents={commandTarget.agents}
+              grouped={commandTarget.grouped}
+              pick={keepPick(draft.prompt, draft.command)}
+              onPick={(command) => edit((d) => ({ ...d, command }))}
+            />
+            <button
+              type="button"
+              className="rt-prompt-expand"
+              data-testid="prompt-expand"
+              aria-pressed={promptTall}
+              aria-label={promptTall ? 'Shrink prompt' : 'Expand prompt'}
+              data-tip={promptTall ? 'Shrink prompt' : 'Expand prompt'}
+              onClick={() => setPromptTall((t) => !t)}
+            >
+              <RoutineIcon name="expand" />
+            </button>
+          </div>
+        </FileField>
         {fields !== null && <div className="rt-hint">Type {'{{'} to insert a field from the test call, or use Insert above.</div>}
         {hasCommands && (
           <div className="rt-hint" data-testid="prompt-command-hint">

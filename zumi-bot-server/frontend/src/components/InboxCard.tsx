@@ -1,3 +1,4 @@
+import { InboxRequest } from './InboxRequest'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { PLAN_TOOL } from '@zumibot/shared/plans'
 import { QUESTION_TOOL } from '@zumibot/shared/questions'
@@ -215,6 +216,7 @@ function CardBody({
       </div>
     )
   }
+  if (entry.kind === 'request') return <InboxRequest item={entry.item} />
   const item = entry.item
   const reply = (_id: string, r: ApprovalReply): void => onAnswer({ kind: 'card', reply: r })
   if (item.toolName === QUESTION_TOOL) return <QuestionCard item={item} chatRunning={chatRunning} onAnswer={reply} />

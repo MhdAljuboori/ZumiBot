@@ -2,7 +2,7 @@ import type { DesktopBridge } from '@zumibot/shared/desktop'
 import type { NotifyStatus } from '@zumibot/shared/notify'
 import type { ZumiBotApi } from '@zumibot/shared/types'
 import { deviceIdFrom, deviceLabel, newDeviceId, type Shell } from '../state/notifications'
-import { pushSupport, registerWorker, subscribeFresh, unsubscribe } from './push'
+import { workerBadge, pushSupport, registerWorker, subscribeFresh, unsubscribe } from './push'
 
 // Reading window.localStorage itself throws where site data is blocked, not just its methods.
 const storage = {
@@ -35,7 +35,12 @@ export async function enablePush(api: ZumiBotApi): Promise<NotifyStatus> {
   const key = (await api.notify.status(dev)).vapidPublicKey
   if (!key) throw new Error('Push is not available on this server')
   const subscription = await subscribeFresh(reg, key)
-  return api.notify.enable(dev, { channel: 'push', label: deviceLabel(navigator.userAgent, false), subscription })
+  const status = await api.notify.enable(dev, { channel: 'push', label: deviceLabel(navigator.userAgent, false), subscription })
+  // Only the badge waits on this: the next app start sends it again, so a failure must not make Enable look failed.
+  await workerBadge(reg)
+    .then((badge) => api.notify.refresh(dev, subscription, badge))
+    .catch(() => undefined)
+  return status
 }
 
 /** The Enable click in the desktop shell: Electron needs no permission, so this only registers. */

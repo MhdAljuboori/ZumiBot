@@ -1,3 +1,5 @@
+import { routineFilesKey } from '@zumibot/shared/automationFiles'
+import type { AutomationFiles } from '../attachments/automationFiles'
 import { chatSource, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import {
   defaultRunTitle,
@@ -46,6 +48,7 @@ import type { RoutineStore } from './routineStore'
 import { isEmbedChat } from '../embeds/embedChats'
 
 export interface RoutineRunnerDeps {
+  files?: AutomationFiles
   store: RoutineStore
   chats: Pick<ChatStore, 'get' | 'create' | 'createGroup' | 'update' | 'updateGroup' | 'loadItems' | 'loadVersions'>
   tasks: Pick<TaskQueue, 'submit'>
@@ -309,10 +312,12 @@ export class RoutineRunner {
       // submit resolves after a single chat's whole turn, so only observe its rejection. 'routine': a paused chat holds
       // the message for Resume instead of starting the agent (a full tray rejects it, which fails the run below).
       // A command that makes to-dos asks for the list here too, as a send of it does; a leading `/todo` stays plain text.
+      if (routine.files?.length && !this.d.files) throw new Error('File storage is unavailable')
+      const fileIds = routine.files?.length ? await this.d.files!.stage(routineFilesKey(routine.id), routine.files) : []
       const sent = this.d.tasks.submit(
         chat.id,
         text,
-        [],
+        fileIds,
         undefined,
         messageId,
         command,

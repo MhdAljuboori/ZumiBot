@@ -1,3 +1,5 @@
+import { AutomationFiles } from '../core/attachments/automationFiles'
+import type { AttachmentStore } from '../core/attachments/attachmentStore'
 import { randomUUID } from 'node:crypto'
 import { newScratchFolder } from '../core/chat/scratchFolder'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
@@ -40,6 +42,7 @@ export function wireRoutineEvents(ctx: Pick<WiringContext, 'broadcast'>, needs: 
 }
 
 export interface RoutineRunnerNeeds {
+  files: AttachmentStore
   agents: AgentStore
   chats: ChatStore
   chatService: ChatService
@@ -65,6 +68,7 @@ export function wireRoutineRunner(ctx: Pick<WiringContext, 'config' | 'home'>, n
   // Whether a routine's or workflow's spend cap can hold for its agents' engines: at save, and again where a run starts.
   const capEngineCheck = capEngines({ agents: () => agents.list(), chats })
   const runner = new RoutineRunner({
+    files: new AutomationFiles(needs.files),
     store: routineStore,
     chats,
     tasks,

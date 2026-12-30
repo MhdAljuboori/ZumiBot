@@ -1,0 +1,102 @@
+/* The Glance page (/glance), over the whole app at Mission Control's level so dialogs and the palette still open above it. */
+.glance-page {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow: auto;
+  outline: none;
+  background: var(--bg-sidebar);
+  color: var(--fg);
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+}
+.glance-page > * {
+  max-width: 640px;
+  margin-inline: auto;
+}
+.glance-page header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.glance-page h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+}
+.glance-page h2 {
+  margin-block: 24px 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+.glance-page .btn {
+  min-height: 44px;
+}
+.glance-page > .btn {
+  display: block;
+  margin-top: 16px;
+}
+.glance-numbers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-block: 20px 16px;
+}
+.glance-numbers div {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 14px 12px;
+}
+.glance-numbers dt {
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+.glance-numbers dd {
+  margin: 6px 0 0;
+  font-size: clamp(22px, 7vw, 40px);
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.glance-note {
+  color: var(--fg-muted);
+}
+.glance-rows {
+  list-style: none;
+  padding: 0;
+  margin-block: 0;
+  display: grid;
+  gap: 8px;
+}
+.glance-row {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  text-align: left;
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  cursor: pointer;
+}
+.glance-row:hover {
+  background: var(--bg-hover);
+}
+.glance-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.glance-row span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

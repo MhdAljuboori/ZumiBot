@@ -133,3 +133,24 @@ export async function shownNotifications(reg: ServiceWorkerRegistration): Promis
 export async function closeTags(reg: ServiceWorkerRegistration, tags: readonly string[]): Promise<void> {
   for (const tag of tags) for (const n of await reg.getNotifications({ tag })) n.close()
 }
+
+/** Ask the active worker, never the installing replacement. */
+export function workerBadge(reg: ServiceWorkerRegistration, timeoutMs = 1000): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!reg.active) return resolve(false)
+    const channel = new MessageChannel()
+    const finish = (ok: boolean): void => {
+      clearTimeout(timer)
+      channel.port1.close()
+      channel.port2.close()
+      resolve(ok)
+    }
+    const timer = setTimeout(() => finish(false), timeoutMs)
+    channel.port1.onmessage = (e) => finish(e.data?.badge === true)
+    try {
+      reg.active.postMessage({ type: 'zumibot-caps' }, [channel.port2])
+    } catch {
+      finish(false)
+    }
+  })
+}

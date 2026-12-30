@@ -237,7 +237,7 @@ describe('updateStep', () => {
 describe('templateFields', () => {
   it('lists input, the other steps by handle and trigger.text, never the step itself or the trigger step', () => {
     const { w, notify } = sample()
-    expect(templateFields(w, notify, null)).toEqual(['input', 'steps.llm.output', 'trigger.text'])
+    expect(templateFields(w, notify, null)).toEqual(['input', 'steps.llm.output', 'steps.llm.files', 'trigger.files', 'trigger.text'])
   })
 
   it("adds the webhook test call's body and query fields under trigger.", () => {
@@ -247,6 +247,8 @@ describe('templateFields', () => {
     expect(templateFields(hooked, llm, call)).toEqual([
       'input',
       'steps.notify.output',
+      'steps.notify.files',
+      'trigger.files',
       'trigger.text',
       'trigger.query.ref',
       'trigger.body.pr.title',
@@ -257,7 +259,7 @@ describe('templateFields', () => {
   it('offers no trigger.text for a schedule, whose trigger hands on no text', () => {
     const { w, llm } = sample()
     const timed = { ...w, trigger: { kind: 'schedule' as const, schedule: DEFAULT_SCHEDULE } }
-    expect(templateFields(timed, llm, null)).toEqual(['input', 'steps.notify.output'])
+    expect(templateFields(timed, llm, null)).toEqual(['input', 'steps.notify.output', 'steps.notify.files', 'trigger.files'])
   })
 })
 

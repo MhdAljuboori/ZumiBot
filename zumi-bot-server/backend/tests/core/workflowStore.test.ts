@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto'
+import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
+import { runFilesKey } from '@zumibot/shared/automationFiles'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -265,4 +268,19 @@ describe('WorkflowStore', () => {
       expect(await s.waitingApprovals()).toEqual([])
     })
   })
+})
+
+it('removes attachment folders of pruned runs and deleted workflows', async () => {
+  const files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+  const store = new WorkflowStore(dir)
+  for (let n = 1; n <= 31; n++) {
+    const staged = await files.stageBytes('brief.txt', Buffer.from('hello'))
+    if (!staged.ok) throw new Error('stage failed')
+    await files.commit(runFilesKey(String(n)), [staged.attachment.id])
+    await store.addRun(run(String(n)))
+  }
+  expect(await files.keys()).not.toContain(runFilesKey('1'))
+  expect(await files.keys()).toContain(runFilesKey('31'))
+  await store.remove('w1')
+  expect(await files.keys()).toEqual([])
 })

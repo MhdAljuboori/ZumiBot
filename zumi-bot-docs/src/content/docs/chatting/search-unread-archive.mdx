@@ -99,6 +99,36 @@ Choose **Archived** in the narrow column at the window's edge. The left column b
 - To act on several at once, tick the boxes beside the rows. Shift-click ticks a range. A bar shows "3 selected", **Select all**, **Unarchive** and **Delete**.
 - **Delete** asks you to confirm. It removes the chat from ZumiBot. Claude's own session file is left alone.
 
+### Archive quiet chats automatically
+
+ZumiBot can tidy up for you: chats and rooms that nobody wrote in or opened for a while move to **Archived** by themselves. This is **off by default**.
+
+<Steps>
+
+1. **Open Settings › General** and find **Auto-archive quiet chats** under **Chats**.
+
+2. **Choose a time**: after 7, 14, 30 or 90 days. The choice applies on all your devices.
+
+3. **Check the number.** If chats would be archived right away, ZumiBot says how many and asks first. Choose **Cancel** to change nothing.
+
+</Steps>
+
+ZumiBot then checks once an hour and archives up to 50 chats each time. In the Archived list, these chats read "Archived automatically after 30 quiet days". You get no notification.
+
+The quiet time starts again when someone writes in the chat, a reply arrives, you open it, or you unarchive it.
+
+Some chats always stay in your list, however quiet they are:
+
+- pinned chats and chats with an unread reply
+- chats that are running, paused, or wait for your answer, a queued message or a usage limit
+- chats with a running process, an open terminal, a public preview link, a goal or a check
+- chats of an unfinished task card, an Autopilot run, a workflow run or a Night Shift
+- chats a routine, a workflow or a reminder still uses
+- chats with an open pull request, or with uncommitted changes in their own worktree
+- chats with a guest or a website visitor, and the current chat of Telegram or Slack
+
+If ZumiBot cannot check a chat's worktree or pull request, the chat stays too.
+
 ## Tips and limits
 
 - Sending a message to an archived chat brings it back. So does a routine run into it, a question from another agent, or a Compact. That way no card that needs your answer hides in the archive.

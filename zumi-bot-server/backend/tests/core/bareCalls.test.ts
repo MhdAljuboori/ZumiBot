@@ -183,3 +183,44 @@ it('private bare calls refuse before resolving the binary or environment', async
   expect(bin).not.toHaveBeenCalled()
   expect(env).not.toHaveBeenCalled()
 })
+
+it.each(['llm', 'condition'] as const)('%s preserves plain stdin and streams images', async (method) => {
+  const inputOut = join(dir, 'stdin.jsonl')
+  extraEnv = { FAKE_WORKFLOW_STDIN_OUT: inputOut }
+  const c = make()
+  const o = { source: 'open' as const, model: 'haiku' as const, prompt: 'hello YES\nworld' }
+  await c[method](o, sig())
+  await c[method]({ ...o, images: [] }, sig())
+  const image = { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/png', data: 'eA==' } }
+  const result = await c[method]({ ...o, images: [image] }, sig())
+  expect(result).toMatchObject(
+    method === 'llm' ? { ok: true, text: 'LLM:' + o.prompt, cost: { totalUsd: 0.01 } } : { ok: true, answer: 'yes', reason: 'fake' }
+  )
+  const inputs = readFileSync(inputOut, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l))
+  expect(inputs.slice(0, 2)).toEqual([o.prompt, o.prompt])
+  expect(inputs[2]).toBe(
+    JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: o.prompt }, image] } }) + '\n'
+  )
+  const args = readFileSync(argsOut, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l))
+  const original = method === 'llm' ? llmArgs('haiku', undefined, undefined) : conditionArgs('haiku')
+  expect(args.slice(0, 2)).toEqual([original, original])
+  expect(args[2]).toEqual(
+    original.flatMap((v, i) =>
+      i === original.indexOf('--output-format')
+        ? ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
+        : i === original.indexOf('--output-format') + 1
+          ? []
+          : [v]
+    )
+  )
+  expect(await c[method]({ ...o, prompt: '#LIMIT', images: [image] }, sig())).toMatchObject({
+    ok: false,
+    limit: { resetsAt: expect.any(Number) }
+  })
+})

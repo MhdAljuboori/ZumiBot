@@ -72,6 +72,7 @@ it('lists the to-do tools and returns the service answer or its error text', asy
       'edit',
       'edit_watch',
       'get_files',
+      'hand_over_files',
       'list',
       'list_watches',
       'ready_for_review',

@@ -1,3 +1,4 @@
+import { isWaitingRequest, type RequestItem } from '@zumibot/shared/glance'
 import type { ApprovalDecision, ChatItem, ChatMeta } from '@zumibot/shared/types'
 import type { AutoskillSuggestion } from '@zumibot/shared/autoskill'
 import type { CoachEntry, CoachTarget } from '@zumibot/shared/coach'
@@ -24,7 +25,16 @@ type ApprovalItem = Extract<ChatItem, { type: 'approval' }>
 type HandoffItem = Extract<ChatItem, { type: 'browser-action' }>
 export type PeerReplyItem = Extract<ChatItem, { type: 'peerReply' }>
 
+export const requestLine = (item: RequestItem): string =>
+  ({
+    'vault-approval': 'Vault access requested',
+    'screen-request': 'Screen sharing requested',
+    'tab-request': 'Chrome tab access requested',
+    'input-request': 'Terminal input requested'
+  })[item.type]
+
 export type WaitingEntry =
+  | { kind: 'request'; key: string; chatId: string; item: RequestItem; since: number }
   | { kind: 'card'; key: string; chatId: string; item: ApprovalItem; since: number }
   | { kind: 'handoff'; key: string; chatId: string; item: HandoffItem; since: number }
   // A reply to another person's server, held for the owner's OK (docs/architecture/peer-asks.md).
@@ -111,7 +121,9 @@ export function waitingEntries(o: {
   for (const chat of o.chats) {
     if ((o.pendingByChat[chat.id] ?? 0) <= 0) continue
     for (const item of o.itemsOf(chat.id) ?? []) {
-      if (item.type === 'approval' && item.status === 'pending') {
+      if (isWaitingRequest(item)) {
+        out.push({ kind: 'request', key: `${chat.id}:${item.id}`, chatId: chat.id, item, since: item.ts })
+      } else if (item.type === 'approval' && item.status === 'pending') {
         out.push({ kind: 'card', key: `${chat.id}:${item.id}`, chatId: chat.id, item, since: item.ts })
       } else if (item.type === 'browser-action' && item.handoff.status === 'pending') {
         out.push({ kind: 'handoff', key: `${chat.id}:${item.id}`, chatId: chat.id, item, since: item.ts })
@@ -233,6 +245,7 @@ export function answeredText(
   if (e.kind === 'workflow') return `${reply === 'rejected' ? '✗ Rejected' : '✓ Approved'} · ${workflowWhere(e.approval)}`
   if (e.kind === 'todo')
     return `✓ Answered · ${cut(unanswered(e.item)[0]?.text.replace(/\s+/g, ' ') ?? plainTodoText(e.item.text))}${agent ? ` · ${mentionLabel(agent)}` : ''}`
+  if (e.kind === 'request') return requestLine(e.item)
   const who = agent ? ` · ${mentionLabel(agent)}` : ''
   if (e.kind === 'peerReply') return `${reply === 'cancelled' ? '✗ Declined for' : '✓ Sent to'} ${e.item.to}${who}`
   if (e.kind === 'handoff') return `${reply === 'cancelled' ? '✗ Cancelled' : '✓ Done'} · ${cut(e.item.handoff.reason)}${who}`

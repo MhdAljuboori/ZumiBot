@@ -227,3 +227,65 @@ describe('routineEditing keeps history', () => {
     expect(await h.list(r.id)).toEqual([])
   })
 })
+
+it('keeps files for history and removes their folder on deletion', async () => {
+  const { AttachmentStore } = await import('../../src/core/attachments/attachmentStore')
+  const { AutomationFiles } = await import('../../src/core/attachments/automationFiles')
+  const files = new AttachmentStore(join(dir, 'attachments'), () => 'file-one')
+  const automationFiles = new AutomationFiles(files)
+  const staged = await files.stageBytes('template.txt', Buffer.from('template'))
+  if (!staged.ok) throw new Error(staged.error)
+  const history = new HistoryStore<RoutineDef>(join(dir, 'history'), { newId: () => String(Math.random()), now: Date.now, label: 'test' })
+  const edit = routineEditing({
+    store,
+    scheduler: { rearm: async () => {} },
+    changed: () => {},
+    newSecret: () => 'secret',
+    history,
+    files: automationFiles
+  })
+  await expect(edit.save(input({ files: [staged.attachment], endsAt: 1 }))).rejects.toThrow('end date')
+  expect(await files.stagedFile('file-one')).not.toBeNull()
+  const saved = await edit.save(input({ files: [staged.attachment] }))
+  await edit.save(input({ id: saved.id }))
+  expect(await files.record(`routine-${saved.id}`, 'file-one')).not.toBeNull()
+  await fs.writeFile(join(dir, 'history', `${saved.id}.json`), JSON.stringify({ v: 1, versions: [] }))
+  await edit.save(input({ id: saved.id }))
+  expect(await files.record(`routine-${saved.id}`, 'file-one')).toBeNull()
+  await edit.remove(saved.id)
+  expect(await files.keys()).toEqual([])
+})
+
+it('serializes saves through history and prune and removes new files on a failed store write', async () => {
+  const { AttachmentStore } = await import('../../src/core/attachments/attachmentStore')
+  const { AutomationFiles } = await import('../../src/core/attachments/automationFiles')
+  let sequence = 0
+  const files = new AttachmentStore(join(dir, 'attachments'), () => `f-${++sequence}`)
+  const automationFiles = new AutomationFiles(files)
+  const history = new HistoryStore<RoutineDef>(join(dir, 'history'), { newId: () => `v-${++sequence}`, now: Date.now, label: 'test' })
+  const edit = routineEditing({
+    store,
+    scheduler: { rearm: async () => {} },
+    changed: () => {},
+    newSecret: () => 'secret',
+    history,
+    files: automationFiles
+  })
+  const a = await files.stageBytes('a.txt', Buffer.from('a'))
+  const b = await files.stageBytes('b.txt', Buffer.from('b'))
+  if (!a.ok || !b.ok) throw new Error('stage failed')
+  const saved = await edit.save(input())
+  await Promise.all([edit.save(input({ id: saved.id, files: [a.attachment] })), edit.save(input({ id: saved.id, files: [b.attachment] }))])
+  expect(await files.record(`routine-${saved.id}`, a.attachment.id)).not.toBeNull()
+  expect(await files.record(`routine-${saved.id}`, b.attachment.id)).not.toBeNull()
+  const originalPut = store.put.bind(store)
+  store.put = async () => {
+    throw new Error('write failed')
+  }
+  const c = await files.stageBytes('c.txt', Buffer.from('c'))
+  if (!c.ok) throw new Error(c.error)
+  const before = await files.keys()
+  await expect(edit.save(input({ files: [c.attachment] }))).rejects.toThrow('write failed')
+  expect(await files.keys()).toEqual(before)
+  store.put = originalPut
+})

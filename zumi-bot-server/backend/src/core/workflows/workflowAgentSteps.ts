@@ -1,10 +1,13 @@
+import { openHandOver, NO_LATER_STEP } from './handOver'
+import { AutomationFiles } from '../attachments/automationFiles'
+import { AUTOMATION_FILES_MAX, runFilesKey } from '@zumibot/shared/automationFiles'
 import { chatSource, PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { archivePatch, isArchived } from '@zumibot/shared/archive'
 import type { CommandPick, SentCommand } from '@zumibot/shared/commands'
 import { continueText, resumeTime } from '@zumibot/shared/limitResume'
 import { ROUTINE_MAX_LIMIT_WAITS } from '@zumibot/shared/routines'
 import { turnOutcome, type TurnOutcome } from '@zumibot/shared/turnReply'
-import type { AgentSummary, ChatItem, ChatMeta, ChatPush, WorkflowLink, WorkflowSent } from '@zumibot/shared/types'
+import type { Attachment, AgentSummary, ChatItem, ChatMeta, ChatPush, WorkflowLink, WorkflowSent } from '@zumibot/shared/types'
 import {
   CHAT_NOT_FOUND,
   OUTPUT_MAX,
@@ -38,6 +41,7 @@ type AgentDeps = Pick<
   WorkflowRunnerDeps,
   | 'store'
   | 'chats'
+  | 'files'
   | 'tasks'
   | 'isRunning'
   | 'agents'
@@ -57,7 +61,9 @@ type AgentDeps = Pick<
  * read and change. `capped`: a room's turn stopped at its hop cap, so the slot waits for the user's own post in the copy.
  * `capPaused`: a spend cap asked the slot's pause, not the user.
  */
-export type Slot = Pick<Visit, 'chatId' | 'messageId' | 'until' | 'paused' | 'capPaused' | 'resumes' | 'capped'> & { status: ItemStatus }
+export type Slot = Pick<Visit, 'chatId' | 'messageId' | 'until' | 'paused' | 'capPaused' | 'resumes' | 'capped' | 'handed'> & {
+  status: ItemStatus
+}
 export type SlotEnd = { status: 'done'; output: string } | { status: 'failed'; error: string }
 
 /** Where a slot's turn runs. The runner names the chat, so its title and link stay the runner's business. */
@@ -140,6 +146,7 @@ function logError(error: unknown): void {
  * on in it and the agent keeps its context.
  */
 export class WorkflowAgentSteps {
+  private readonly tests = new Map<string, { messageId: string; handed: string[] }>()
   private readonly follows = new Map<string, Map<string, Followed>>() // by chat id, then slot id
 
   private async items(chatId: string): Promise<ChatItem[]> {
@@ -151,6 +158,85 @@ export class WorkflowAgentSteps {
     private readonly d: AgentDeps,
     private readonly h: AgentHost
   ) {}
+
+  /**
+   * An agent's hand_over_files call: copies the files into the run's folder and puts them on the slot whose turn is running in
+   * this chat. Inside the run's queue, so the turn's end waits for it or finds the slot closed; never half of either.
+   */
+  async handOver(chatId: string, agent: string, paths: string[], hidden: string[]): Promise<string> {
+    const test = this.tests.get(chatId)
+    if (test) {
+      const turn = await this.read(chatId, test.messageId)
+      if (!turn || turn.over || !this.d.isRunning(chatId)) return NO_LATER_STEP
+      const chat = await this.d.chats.get(chatId)
+      if (!chat || !this.d.files) return NO_LATER_STEP
+      const held = await openHandOver(paths, this.d.builtInCwd(agent) ?? chat.cwd, this.d.files.dirOf(chatId), hidden)
+      try {
+        const next = [...new Set([...test.handed, ...held.paths])]
+        if (next.length > AUTOMATION_FILES_MAX) throw new Error('At most 10 files handed over per agent')
+        test.handed = next
+        return 'Files checked for this step test'
+      } finally {
+        await held.close()
+      }
+    }
+    const entries = []
+    for (const entry of this.follows.get(chatId) ?? []) {
+      const [slotId, f] = entry
+      const slot = await this.current(chatId, slotId, f)
+      const turn = slot ? await this.read(chatId, f.messageId) : null
+      if (slot?.status === 'running' && !slot.paused && slot.until === undefined && turn && !turn.over && turn.running) entries.push(entry)
+    }
+    if (entries.length !== 1 || !this.d.files) return NO_LATER_STEP
+    const [slotId, f] = entries[0]
+    return this.h.serialize(f.runId, async () => {
+      const running = async (): Promise<Slot | null> => {
+        const slot = await this.current(chatId, slotId, f)
+        if (!slot || slot.status !== 'running' || slot.paused || slot.until !== undefined || !this.d.isRunning(chatId)) return null
+        const turn = await this.read(chatId, f.messageId)
+        return turn && !turn.over && turn.running ? slot : null
+      }
+      const slot = await running()
+      const chat = await this.d.chats.get(chatId)
+      if (!slot || !chat) return NO_LATER_STEP
+      const files = this.d.files!
+      const held = await openHandOver(paths, this.d.builtInCwd(agent) ?? chat.cwd, files.dirOf(chatId), hidden)
+      const copied: string[] = []
+      const key = runFilesKey(f.runId)
+      try {
+        const keep = (slot.handed ?? []).filter((h) => !held.paths.includes(h.path))
+        if (keep.filter((h) => h.by === agent).length + held.paths.length > AUTOMATION_FILES_MAX)
+          throw new Error('At most 10 files handed over per agent')
+        const handed: NonNullable<Visit['handed']> = []
+        for await (const file of held.files()) {
+          const staged = await files.stageBytes(file.name, file.bytes)
+          if (!staged.ok) throw new Error(staged.error)
+          copied.push(staged.attachment.id)
+          await files.commit(key, [staged.attachment.id])
+          handed.push({ ...staged.attachment, path: file.path, by: agent })
+        }
+        if (!(await running())) throw new Error(NO_LATER_STEP)
+        let landed = false
+        const written = await this.h.patchSlot(f.runId, slotId, (s) => {
+          if (s.status !== 'running' || s.paused || s.until !== undefined || !this.d.isRunning(chatId)) return s
+          landed = true
+          return { ...s, handed: [...keep, ...handed] }
+        })
+        if (!written || !landed) throw new Error(NO_LATER_STEP)
+        const replaced = (slot.handed ?? []).filter((h) => !keep.includes(h))
+        copied.length = 0
+        await files.removeFiles(
+          key,
+          replaced.map((h) => h.id)
+        )
+        return `Files handed on: ${handed.map((h) => h.name.replace(/[\r\n]/g, ' ')).join(', ')}`
+      } finally {
+        await held.close()
+        if (copied.length) await files.removeFiles(key, copied)
+        await Promise.all(copied.map((id) => files.discard(id)))
+      }
+    })
+  }
 
   /** The runs that follow a message in this chat now (a Chat step's chat carries no workflow link, so this is how it is found). */
   runsIn(chatId: string): { runId: string; messageId: string }[] {
@@ -175,7 +261,8 @@ export class WorkflowAgentSteps {
     t: AgentTarget | RoomTarget | ChatTarget,
     prompt: string,
     cmd?: { saved: string; pick?: CommandPick },
-    chatKnown?: (chatId: string) => void
+    chatKnown?: (chatId: string) => void,
+    files: Attachment[] = []
   ): Promise<void> {
     try {
       let chatId: string
@@ -220,7 +307,15 @@ export class WorkflowAgentSteps {
       // Written before the send, so the turn's end always finds the slot it belongs to.
       if (!(await this.h.patchSlot(r.id, t.slotId, (s) => ({ ...s, chatId, messageId })))) return
       chatKnown?.(chatId)
-      this.send(r.id, t.slotId, chatId, messageId, prompt, 'chat' in t ? t.sent : undefined, command)
+      let ids: string[] = []
+      try {
+        if (files.length && !this.d.files) throw new Error('File storage is unavailable')
+        if (files.length && this.d.files) ids = await new AutomationFiles(this.d.files).stage(runFilesKey(r.id), files)
+      } catch (error) {
+        await this.h.finishSlot(r.id, t.slotId, { status: 'failed', error: error instanceof Error ? error.message : START_FAILED })
+        return
+      }
+      this.send(r.id, t.slotId, chatId, messageId, prompt, 'chat' in t ? t.sent : undefined, command, ids)
     } catch (error) {
       logError(error)
       await this.h.finishSlot(r.id, t.slotId, {
@@ -341,10 +436,26 @@ export class WorkflowAgentSteps {
    * Its input may be a real run's visit (a webhook body, an agent's output), so `workflowTest` gives its turns the same
    * workflow paragraph and material rule a step's chat gets.
    */
-  async test(name: string, step: Pick<AgentStep, 'agent' | 'cwd' | 'model' | 'name'>, prompt: string): Promise<StepTest> {
+  async test(
+    name: string,
+    step: Pick<AgentStep, 'agent' | 'cwd' | 'model' | 'name'>,
+    prompt: string,
+    key = '',
+    files: Attachment[] = []
+  ): Promise<StepTest> {
     if (!prompt.trim()) return { error: NO_PROMPT }
     const problem = agentProblem(step.agent, await this.d.agents(), this.d.zumiBot)
     if (problem) return { error: problem }
+    // Before the chat is made, so a missing file leaves no empty chat behind.
+    let ids: string[] = []
+    try {
+      if (files.length) {
+        if (!this.d.files) throw new Error('File storage is unavailable')
+        ids = await new AutomationFiles(this.d.files).stage(key, files, true)
+      }
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) }
+    }
     const chat = await this.d.chats.create(step.agent, this.d.builtInCwd(step.agent) ?? (await runFolder(step.cwd, this.d.freshFolder)))
     await this.d.chats.update(chat.id, {
       title: `${name} · ${step.name} · test`,
@@ -352,16 +463,23 @@ export class WorkflowAgentSteps {
       ...(step.model ? { model: step.model } : {})
     })
     const messageId = this.d.newId()
+    const test = { messageId, handed: [] as string[] }
+    this.tests.set(chat.id, test)
     try {
       // A new chat is idle, so this resolves when the whole turn has ended.
-      await this.d.tasks.submit(chat.id, prompt, [], undefined, messageId)
+      await this.d.tasks.submit(chat.id, prompt, ids, undefined, messageId)
     } catch (error) {
+      this.tests.delete(chat.id)
+      await Promise.all(ids.map(async (id) => this.d.files?.discard(id)))
       return { chatId: chat.id, error: error instanceof Error ? error.message : String(error) }
     }
+    this.tests.delete(chat.id)
+    const handed = test.handed.map((path) => path.split(/[\\/]/).pop()!)
     const turn = turnOutcome(await this.items(chat.id), messageId)
     if (!turn) return { chatId: chat.id, error: REPLACED_TEXT }
-    if (turn.kind === 'ok') return { chatId: chat.id, output: (turn.reply ?? '').slice(0, OUTPUT_MAX) }
-    return { chatId: chat.id, error: endOf(turn).error }
+    if (turn.kind === 'ok')
+      return { chatId: chat.id, output: (turn.reply ?? '').slice(0, OUTPUT_MAX), ...(handed.length ? { handed } : {}) }
+    return { chatId: chat.id, error: endOf(turn).error, ...(handed.length ? { handed } : {}) }
   }
 
   private async chatFor(t: AgentTarget): Promise<string> {
@@ -384,12 +502,14 @@ export class WorkflowAgentSteps {
     messageId: string,
     text: string,
     sent?: WorkflowSent,
-    command?: SentCommand
+    command?: SentCommand,
+    fileIds: string[] = []
   ): void {
     this.follow(chatId, slotId, { runId, messageId })
     // submit resolves only after the whole turn, whose end comes through chatIdle: only a refusal is news here.
     // 'routine': a paused chat holds the message for Resume instead of starting the agent.
-    void this.d.tasks.submit(chatId, text, [], undefined, messageId, command, undefined, 'routine', sent).catch((error: unknown) => {
+    void this.d.tasks.submit(chatId, text, fileIds, undefined, messageId, command, undefined, 'routine', sent).catch((error: unknown) => {
+      for (const id of fileIds) void this.d.files?.discard(id).catch(logError)
       if (this.h.stopped()) return // shutdown: recover() settles the slot
       const reason = error instanceof Error ? error.message : String(error)
       void this.h.serialize(runId, () => this.end(chatId, slotId, { runId, messageId }, reason, 'step')).catch(logError)

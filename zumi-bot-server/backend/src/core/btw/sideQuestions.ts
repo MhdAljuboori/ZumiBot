@@ -869,6 +869,11 @@ export class SideQuestions {
     return true
   }
 
+  /** A side question of the chat is being answered now. */
+  answering(chatId: string): boolean {
+    return (this.rooms.get(chatId)?.work.size ?? 0) > 0
+  }
+
   /** The chat's file was replaced: read it again at the next use. */
   reload(chatId: string): void {
     this.stopChat(chatId)

@@ -390,7 +390,11 @@ export class AutomationService {
     const resolver = agentResolver(await this.d.agents(), before ? routineAgents(before) : undefined, this.d.caps)
     const resolve = (r: unknown) => withRoutineAgents(r, resolver)
     const authored = before ? routineKept(raw, before, resolve) : resolve(raw)
+    const namedFiles = (authored as { files?: unknown }).files
+    if (namedFiles !== undefined && JSON.stringify(namedFiles) !== JSON.stringify(before?.files?.map((a) => a.name) ?? []))
+      throw new Error('Files are attached in the editor. Keep the file list unchanged.')
     let input = routineFromAuthoring(authored, await this.authoringCtx())
+    if (before?.files?.length) input = { ...input, files: before.files }
     if (input.target.kind === 'chat') {
       const meta = await this.chat(input.target.chatId)
       if (meta.asked) throw new Error(READ_ONLY_CHAT)

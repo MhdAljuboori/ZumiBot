@@ -140,3 +140,14 @@ describe('a routine watch fields', () => {
     rejects('endsAt', { endsAt: Number.NaN })
   })
 })
+
+it('refuses eleven files and quiet files and omits empty lists', () => {
+  const file = { id: 'one', name: 'a', mime: '', size: 1, kind: 'file' }
+  expect(() => parseRoutineInput({ ...valid(), files: Array.from({ length: 11 }, (_, i) => ({ ...file, id: String(i) })) })).toThrow(
+    'At most 10 files'
+  )
+  expect(() => parseRoutineInput({ ...valid(), target: { kind: 'chat', chatId: 'chat' }, quiet: true, files: [file] })).toThrow(
+    "A quiet routine can't hold files"
+  )
+  expect(parseRoutineInput({ ...valid(), files: [] })).not.toHaveProperty('files')
+})

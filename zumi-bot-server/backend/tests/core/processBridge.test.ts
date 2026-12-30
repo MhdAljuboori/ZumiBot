@@ -85,7 +85,7 @@ describe('zumibot_processes bridge', () => {
       expect(await client.callTool({ name: 'offer_preview', arguments: { processId: 'p_0123456789' } })).toEqual({
         content: [{ type: 'text', text: 'Offered to the user' }]
       })
-      expect(calls.at(-1)).toEqual(['offer_preview', 'c1', 'p_0123456789'])
+      expect(calls.at(-1)).toEqual(['offer_preview', 'c1', 'ann', 'p_0123456789'])
       // A chat id is not part of any tool: refused before it reaches the server.
       expect(await client.callTool({ name: 'list', arguments: { chatId: 'other' } })).toMatchObject({ isError: true })
       expect(await client.callTool({ name: 'logs', arguments: { id: '../x' } })).toMatchObject({ isError: true })

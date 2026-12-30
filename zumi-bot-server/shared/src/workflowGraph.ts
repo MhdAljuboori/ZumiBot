@@ -58,7 +58,7 @@ export function handleFor(name: string, taken: Set<string>): string {
 /** The handles a text names with {{steps.<handle>.output}}, in order, without repeats. */
 export function stepHandles(text: string): string[] {
   const out: string[] = []
-  for (const m of text.matchAll(/\{\{\s*steps\.([^.\s}]+)\.output\s*\}\}/g)) if (!out.includes(m[1])) out.push(m[1])
+  for (const m of text.matchAll(/\{\{\s*steps\.([^.\s}]+)\.(?:output|files)\s*\}\}/g)) if (!out.includes(m[1])) out.push(m[1])
   return out
 }
 
@@ -66,8 +66,8 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** `text` with every {{steps.<old>.output}} naming `handle` instead, whitespace inside the braces kept as typed. */
 export function renameHandle(text: string, old: string, handle: string): string {
-  const re = new RegExp(`\\{\\{(\\s*)steps\\.${escapeRe(old)}\\.output(\\s*)\\}\\}`, 'g')
-  return text.replace(re, (_m, a: string, b: string) => `{{${a}steps.${handle}.output${b}}}`)
+  const re = new RegExp(`\\{\\{(\\s*)steps\\.${escapeRe(old)}\\.(output|files)(\\s*)\\}\\}`, 'g')
+  return text.replace(re, (_m, a: string, field: string, b: string) => `{{${a}steps.${handle}.${field}${b}}}`)
 }
 
 export const USE_ITEM_TEXT = 'Use {{item}} in the prompt'

@@ -1,3 +1,5 @@
+import { encodeUserMessage, type ImageBlock } from '../chat/controlProtocol'
+import { withImages } from '../attachments/content'
 import { PRIVATE_REFUSAL } from '@zumibot/shared/privateChat'
 import { spawn } from 'node:child_process'
 import { MATERIAL_RULE } from '@zumibot/shared/workflowTemplate'
@@ -92,23 +94,33 @@ export class BareCalls {
   constructor(private readonly d: BareCallsDeps) {}
 
   llm(
-    o: { source: 'private' | 'open'; model: ModelAlias; effort?: Effort; system?: string; prompt: string },
+    o: { source: 'private' | 'open'; model: ModelAlias; effort?: Effort; system?: string; prompt: string; images?: ImageBlock[] },
     signal: AbortSignal
   ): Promise<BareResult> {
     if (o.source === 'private') return Promise.resolve({ ok: false, limit: null, error: PRIVATE_REFUSAL })
-    return this.call(llmArgs(o.model, o.effort, o.system), o.prompt, this.d.llmTimeoutMs ?? LLM_TIMEOUT_MS, signal)
+    return this.call(llmArgs(o.model, o.effort, o.system), o.prompt, this.d.llmTimeoutMs ?? LLM_TIMEOUT_MS, signal, false, o.images)
   }
 
-  condition(o: { source: 'private' | 'open'; model: ModelAlias; prompt: string }, signal: AbortSignal): Promise<BareResult> {
+  condition(
+    o: { source: 'private' | 'open'; model: ModelAlias; prompt: string; images?: ImageBlock[] },
+    signal: AbortSignal
+  ): Promise<BareResult> {
     if (o.source === 'private') return Promise.resolve({ ok: false, limit: null, error: PRIVATE_REFUSAL })
-    return this.call(conditionArgs(o.model), o.prompt, this.d.conditionTimeoutMs ?? CONDITION_TIMEOUT_MS, signal, true)
+    return this.call(conditionArgs(o.model), o.prompt, this.d.conditionTimeoutMs ?? CONDITION_TIMEOUT_MS, signal, true, o.images)
   }
 
   stopAll(): void {
     for (const ac of [...this.stops]) ac.abort()
   }
 
-  private async call(args: string[], prompt: string, timeoutMs: number, outer: AbortSignal, condition = false): Promise<BareResult> {
+  private async call(
+    args: string[],
+    prompt: string,
+    timeoutMs: number,
+    outer: AbortSignal,
+    condition = false,
+    images?: ImageBlock[]
+  ): Promise<BareResult> {
     const ac = new AbortController()
     this.stops.add(ac)
     const onOuter = (): void => ac.abort()
@@ -117,7 +129,19 @@ export class BareCalls {
     try {
       if (!(await this.acquire(ac.signal))) return { ok: false, limit: null, error: CALL_STOPPED }
       try {
-        return await this.exec(args, prompt, timeoutMs, ac.signal, condition)
+        const streaming = !!images?.length
+        if (streaming) {
+          const at = args.indexOf('--output-format')
+          args.splice(at, 2, '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose')
+        }
+        return await this.exec(
+          args,
+          streaming ? encodeUserMessage(withImages(prompt, images!)) : prompt,
+          timeoutMs,
+          ac.signal,
+          condition,
+          streaming
+        )
       } finally {
         this.release()
       }
@@ -158,7 +182,14 @@ export class BareCalls {
     else this.active--
   }
 
-  private async exec(args: string[], prompt: string, timeoutMs: number, signal: AbortSignal, condition: boolean): Promise<BareResult> {
+  private async exec(
+    args: string[],
+    prompt: string,
+    timeoutMs: number,
+    signal: AbortSignal,
+    condition: boolean,
+    streaming: boolean
+  ): Promise<BareResult> {
     let bin: string | null
     let env: NodeJS.ProcessEnv
     try {
@@ -176,7 +207,16 @@ export class BareCalls {
       } catch {
         return resolve({ ok: false, limit: null, error: CALL_FAILED })
       }
-      let stdout = ''
+      let stdout = '' // the whole answer, or with images the last result line
+      let line = ''
+      let dropping = false
+      // With images the CLI prints every event, the sent images may be among them: a line longer than this is dropped, not kept.
+      const maxLine = 8 * 1024 * 1024
+      const accept = (): void => {
+        if (!dropping && asObj(parseJson(line))?.type === 'result') stdout = line
+        line = ''
+        dropping = false
+      }
       let done = false
       let ended: string | null = null // why the call was cut short, if it was
       const kill = (): void => {
@@ -203,11 +243,20 @@ export class BareCalls {
       signal.addEventListener('abort', onAbort)
       child.stdout?.setEncoding('utf8')
       child.stdout?.on('data', (d: string) => {
-        stdout += d
+        if (!streaming) {
+          stdout += d
+          return
+        }
+        for (const part of d.split(/(?<=\n)/)) {
+          if (!dropping && line.length + part.length <= maxLine) line += part
+          else dropping = true
+          if (part.endsWith('\n')) accept()
+        }
       })
       child.on('error', () => finish({ ok: false, limit: null, error: CALL_FAILED }))
       child.on('close', (code) => {
         if (ended !== null) return
+        if (streaming && line) accept()
         finish(this.result(stdout, code === 0, condition))
       })
       child.stdin?.on('error', () => {

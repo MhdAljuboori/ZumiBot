@@ -74,7 +74,9 @@ export function buildReport(o: {
   // A website visitor's chat raises no card, but nothing about it may leave this server's home if one ever did.
   const embedIds = new Set(o.chats.filter((c) => c.embed).map((c) => c.id))
   // An Autoskill offer quotes the user's own requests from many chats: it stays here too, neither sent nor counted.
-  const own = o.entries.filter((e) => e.kind !== 'reminder' && e.kind !== 'autoskill' && !('chatId' in e && embedIds.has(e.chatId)))
+  const own = o.entries.filter(
+    (e) => e.kind !== 'request' && e.kind !== 'reminder' && e.kind !== 'autoskill' && !('chatId' in e && embedIds.has(e.chatId))
+  )
   const relayable = own.filter((e) => e.kind !== 'coach')
   for (const e of [...relayable].sort(byAge).slice(0, FLEET_CAPS.entries)) {
     const copy = copyUnder(e, FLEET_CAPS.entryBytes)

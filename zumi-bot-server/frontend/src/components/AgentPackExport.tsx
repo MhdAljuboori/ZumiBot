@@ -630,6 +630,16 @@ export function AgentPackExport({ agent, unsaved, onClose }: Props) {
               {banner}
             </p>
           )}
+          {!!preview?.omitted?.length && (
+            <div className="pack-warn">
+              <p>Files left out of this pack:</p>
+              <ul className="pack-list">
+                {preview.omitted.map((name, i) => (
+                  <li key={i}>{name}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {preview !== null && banner === null && preview.vaultUnchecked && (
             <p className="pack-warn" role="alert" data-testid="pack-vault-warning">
               Your Vault can&apos;t be opened, so this pack wasn&apos;t checked for saved secrets. Look through what you are sharing before

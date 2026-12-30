@@ -65,7 +65,11 @@ export interface QuietSources {
   shiftReport(shiftId: string): Promise<NotifyShiftReport | null>
 }
 
+const BADGE_WAIT_MS = 2000
+
 export interface NotifyServiceDeps {
+  /** The Inbox's count for the app badge (GlanceService); a push goes out without it when it fails or is slow. */
+  waitingTotal?: () => Promise<number>
   store: NotifyStore
   presence: Presence
   mode: ServerMode
@@ -920,9 +924,30 @@ export class NotifyService {
     }
   }
 
+  /** Never holds a notification up: undefined when the count fails or takes too long. */
+  private async badgeCount(): Promise<number | undefined> {
+    if (!this.d.waitingTotal) return undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), BADGE_WAIT_MS)
+    })
+    try {
+      return await Promise.race([this.d.waitingTotal(), late])
+    } catch {
+      return undefined
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   private async push(dev: DeviceRecord, payload: NotifyPayload): Promise<PushOutcome> {
     const binding = dev.push
     if (!binding) return 'failed'
+    if (dev.badge === true) {
+      // Signed out: 0 clears the badge.
+      const waiting = payload.kind === 'paused' ? 0 : await this.badgeCount()
+      if (waiting !== undefined) payload = { ...payload, waiting }
+    }
     const vapid = await this.d.store.vapid()
     const target = { endpoint: binding.endpoint, p256dh: binding.p256dh, auth: binding.auth }
     const { outcome, status } = await this.d.send({ target, payload, vapid, subject: this.d.subject() })

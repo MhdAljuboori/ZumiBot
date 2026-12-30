@@ -17,3 +17,5 @@
 
 
 **Quiet watches across engines.** Codex and ACP-family agents can register quiet watches. Their check runs use the guarded side-run path with zero MCP servers. A tool request records a failed check that needs approval, without a tool-enabled retry. Remembered threads and Mini-App refresh still require Claude's selective tool probe.
+
+**Files.** A routine may hold up to 10 files, sent with its prompt on every run: [Files in routines and workflows](automation-files.md).

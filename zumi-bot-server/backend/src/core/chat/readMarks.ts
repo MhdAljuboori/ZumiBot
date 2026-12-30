@@ -16,6 +16,9 @@ export interface ReadMarksDeps {
   log(line: string): void
 }
 
+// Each report works its open time out from the socket's arrival, so one open wobbles by the delay.
+const OPEN_STEP_MS = 60_000
+
 type Patch = Partial<Omit<ChatMeta, 'id' | 'updatedAt'>>
 
 /** Sets `replyAt` / `seenAt` / `mark` on a chat's meta. Every hook resolves: a mark must never reach a chat's turn. */
@@ -49,11 +52,15 @@ export class ReadMarks {
     return this.mark('look stop', chatId, (cur) => (cur.inFlight && !markOn(cur) ? { seenAt: this.seen(cur) } : null))
   }
 
-  /** A page looking at the chat opened it at `openedAt`: only an open after the mark ends it. */
+  /**
+   * A page looking at the chat opened it at `openedAt`: only an open after the mark ends it. An open of a read chat moves
+   * `seenAt` too, so its quiet time starts again (autoArchive.ts); a refocus reports the same open and writes nothing.
+   */
   opened(chatId: string, openedAt: number): Promise<void> {
-    return this.mark('open', chatId, (cur) =>
-      cur.mark && markOn(cur) && openedAt > cur.mark.at ? { seenAt: Math.max(this.seen(cur), cur.mark.at), mark: undefined } : null
-    )
+    return this.mark('open', chatId, (cur) => {
+      if (cur.mark && markOn(cur)) return openedAt > cur.mark.at ? { seenAt: Math.max(this.seen(cur), cur.mark.at), mark: undefined } : null
+      return !isUnread(cur) && openedAt > (cur.seenAt ?? 0) + OPEN_STEP_MS ? { seenAt: openedAt } : null
+    })
   }
 
   /** The user's "Mark unread" from a message at `from`. Unlike the hooks it rejects, so a failure reaches the user. */

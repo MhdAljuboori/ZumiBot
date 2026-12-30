@@ -1,3 +1,4 @@
+import type { Attachment } from './types'
 import type { CommandPick } from './commands'
 import type { Remembered } from './remembering'
 
@@ -52,6 +53,7 @@ export interface Routine {
   timeZone: string
   trigger: RoutineTrigger
   target: RoutineTarget
+  files?: Attachment[]
   prompt: string
   command?: CommandPick
   limitPolicy?: LimitPolicy
@@ -115,6 +117,7 @@ export interface RoutineRun {
 /** What the client saves. id: the routine's id, a webhook draft's id, or null for a new routine. */
 export type RoutineInput = Pick<Routine, 'name' | 'enabled' | 'timeZone' | 'trigger' | 'target' | 'prompt'> & {
   id: string | null
+  files?: Attachment[]
   limitPolicy: LimitPolicy
   missedPolicy: MissedPolicy
   sessionPolicy: SessionPolicy

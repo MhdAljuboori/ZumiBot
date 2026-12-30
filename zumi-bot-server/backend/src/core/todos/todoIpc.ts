@@ -1,3 +1,4 @@
+import { NO_LATER_STEP } from '../workflows/handOver'
 import { createServer, createConnection, type Socket } from 'node:net'
 import { randomBytes } from 'node:crypto'
 import { rm } from 'node:fs/promises'
@@ -101,6 +102,7 @@ function errorText(error: unknown): string {
 
 export async function serveTodoIpc(options: {
   service: TodoIpcService
+  handOver?: (chatId: string, agent: string, paths: string[]) => Promise<string>
   watches: TodoWatches
   reminders: TodoReminders
   socketPath?: string
@@ -184,6 +186,14 @@ export async function serveTodoIpc(options: {
         try {
           // The chat, agent, turn and label come from the token alone.
           const agent = owner.agent()
+          if (call.op === 'hand_over_files') {
+            // Its refusals say what to do instead, so they reach the agent; a system error (it has a code) may name server paths.
+            const text = await (options.handOver?.(owner.chatId, agent, call.paths) ?? Promise.resolve(NO_LATER_STEP)).catch(
+              (error: unknown) => (error instanceof Error && !('code' in error) ? error.message : 'Could not hand over the files')
+            )
+            send(socket, { type: 'result', id, ok: true, text })
+            return
+          }
           if (call.op === 'get_files') {
             const res = await service.agentGetFiles(owner.chatId, call.id, call.fileId)
             send(socket, { type: 'result', id, ok: true, text: res.text, ...(res.images?.length ? { images: res.images } : {}) })

@@ -1,3 +1,4 @@
+import type { Attachment } from '@zumibot/shared/types'
 import {
   limitPolicyOf,
   missedPolicyOf,
@@ -34,6 +35,7 @@ export interface RoutineDraft {
   cwd: string
   chatTitle: string // a new chat's or room's title; '' = the routine's name and the date
   section: string // a new room's sidebar section id; '' = outside every section
+  files?: Attachment[]
   prompt: string
   command: CommandPick | null // the `/` menu's pick for the prompt's leading `/name`
   condition: string // webhook only: Jev checks each call against it; '' = every call runs
@@ -96,6 +98,7 @@ export function draftFromRoutine(r: Routine, chats: readonly ChatMeta[] = []): R
   d.id = r.id
   d.name = r.name
   d.enabled = r.enabled
+  d.files = r.files
   d.prompt = r.prompt
   d.command = r.command ?? null
   d.limitPolicy = limitPolicyOf(r)
@@ -156,6 +159,7 @@ export function draftToInput(d: RoutineDraft): RoutineInput {
     timeZone: d.timeZone,
     trigger,
     target,
+    ...(d.files?.length ? { files: d.files } : {}),
     prompt: d.prompt,
     command: keepPick(d.prompt, d.command),
     limitPolicy: d.limitPolicy,
@@ -184,9 +188,14 @@ export function promptCommandAgents(
 export const shownSection = (section: string, sections: readonly Pick<SidebarSection, 'id'>[]): string =>
   sections.some((s) => s.id === section) ? section : ''
 
+export const QUIET_FILES = "A quiet check can't take files."
+/** Quiet counts only in an existing chat; a flag left on from one never blocks a new chat's files. */
+export const quietBlocksFiles = (d: Pick<RoutineDraft, 'quiet' | 'chatChoice'>): boolean => d.quiet && d.chatChoice !== 'new'
+
 export function draftErrors(d: RoutineDraft, hasTestCall: boolean): string[] {
   const e: string[] = []
   if (!d.name.trim()) e.push('Name is required')
+  if (quietBlocksFiles(d) && d.files?.length) e.push(QUIET_FILES)
   if (!d.prompt.trim()) e.push('Prompt is required')
   const existingChat = d.chatChoice !== 'new'
   if (d.targetKind === 'agent' && !existingChat && !d.agent) e.push('Pick an agent')

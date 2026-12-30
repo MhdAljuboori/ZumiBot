@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import { isPayload, notifyText } from '@zumibot/shared/notify'
 import { SHARED_PARAM, SHARE_CACHE, SHARE_TARGET_PATH, fileKey, metaKey, sharedText, type SharedMeta } from '../state/shareTarget'
+import { applyBadge } from '../state/appBadge'
 import { clickUrl } from './clickTarget'
 import { agentsFor } from './mergePlan'
 import { notificationData } from './notificationData'
@@ -55,11 +56,14 @@ self.addEventListener('push', (event) => {
         // Not JSON: falls through to the generic notification.
       }
       // A push that shows nothing gets the subscription revoked (iOS) or a generic browser notice, so always show.
+      // Beside the notification: a badge call that hangs or fails must not hold it up.
+      const badge = isPayload(raw) && raw.waiting !== undefined ? applyBadge(self.navigator, raw.waiting) : undefined
       try {
         await show(raw)
       } catch {
         await showGeneric()
       }
+      await badge
     })()
   )
 })
@@ -136,4 +140,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
   if (url.origin !== self.location.origin || url.pathname !== SHARE_TARGET_PATH) return
   event.respondWith(handleShareTarget(event.request))
+})
+
+// The page asks before the server may send `waiting`: a worker without this answer refuses a payload that has it.
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'zumibot-caps') event.ports[0]?.postMessage({ badge: true })
 })

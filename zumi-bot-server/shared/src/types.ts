@@ -1,6 +1,7 @@
 import type { LineageFile } from './lineage'
 import type { KeepWarmSettings } from './keepWarm'
 import type { UiPrefs } from './uiPrefs'
+import type { AutoArchiveDays } from './autoArchive'
 import type { TurnEta } from './turnEta'
 import type { ChatConflict, ChatConflictMap } from './conflicts'
 export type { ChatConflict, ChatConflictMap }
@@ -289,8 +290,9 @@ export interface ChatMeta {
   replyAt?: number // when an agent turn last ended with a reply or an error; absent = none since unread markers
   seenAt?: number // the user has seen the chat up to here (presence); absent = never marked
   mark?: UnreadMark // the user's "Mark unread"; absent = none
-  archivedAt?: number // when the user last archived the chat; absent = never (see archive.ts)
+  archivedAt?: number // when the user or auto-archive last archived the chat; absent = never (see archive.ts)
   unarchivedAt?: number // when it last left the archive, by hand or by a turn starting; archived while archivedAt is later
+  autoArchived?: { at: number; days: number } // the archive made at `at` was automatic, after `days` quiet days (autoArchive.ts); stale once archivedAt moved on
   muted?: true // the user muted its notifications (push, desktop, channels); in-app signals stay; absent = not muted
   asked?: AskedFrom // set when another agent asked this agent a question in its own chat (see agentAsk.ts); absent = not asked
   workflow?: WorkflowLink // set on the chat of a workflow's Agent step (see workflows.ts); absent = a plain chat
@@ -759,6 +761,7 @@ export interface AppSettings {
   welcomeBack: boolean // after hours away, one card of what every agent did (welcome-back.md)
   aiTitles: boolean // name a new chat with Haiku after its first reply (chatTitleService.ts); Rename with AI works either way
   keepWarm: KeepWarmSettings // hours a big idle context's prompt cache is kept alive (keepWarm.ts)
+  autoArchiveDays: AutoArchiveDays // quiet days before a chat moves to Archived by itself; 0 = Off (autoArchive.ts)
   uiPrefs?: Partial<UiPrefs> // snow, undo send, time left: only those the user has set (uiPrefs.ts)
   timeZone?: string // the user's IANA zone, as the page last reported it (setTimeZone)
   worktreeFolders: string[] // top folders of the repos where "Isolate in worktree" is on; keyed by top folder so a subfolder pick reads the same setting
@@ -1054,6 +1057,10 @@ export interface ZumiBotApi {
     getUiPrefs(): Promise<Partial<UiPrefs>> // only the switches the user has set; the others are on
     setUiPrefs(patch: Partial<UiPrefs>): Promise<Partial<UiPrefs>> // every page hears it (onUiPrefsChanged)
     onUiPrefsChanged(cb: (prefs: Partial<UiPrefs>) => void): () => void
+    getAutoArchive(): Promise<AutoArchiveDays>
+    setAutoArchive(days: AutoArchiveDays): Promise<AutoArchiveDays> // one choice for every device; a sweep follows at once
+    countAutoArchive(days: AutoArchiveDays): Promise<number> // how many chats that choice would archive now
+    onAutoArchiveChanged(cb: (days: AutoArchiveDays) => void): () => void
     getKeepWarm(): Promise<KeepWarmSettings>
     setKeepWarm(v: KeepWarmSettings): Promise<KeepWarmSettings> // applies to the next ping each context is due
     setTimeZone(tz: string): Promise<void> // the page's zone, sent on every connect; a bad or unchanged one is ignored
@@ -1245,7 +1252,7 @@ export interface ZumiBotApi {
     version(id: string, versionId: string): Promise<WorkflowDef> // one version's definition, to load into the editor
     duplicate(id: string): Promise<Workflow> // the saved workflow as an off copy, "<name> (2)"; a webhook of its own, no runs
     setEnabled(id: string, on: boolean): Promise<Workflow> // on refuses while the workflow has problems, as Run does
-    run(id: string, input?: string): Promise<WorkflowRunSummary> // by hand; a webhook workflow uses its saved sample call
+    run(id: string, input?: string, fileIds?: string[]): Promise<WorkflowRunSummary> // by hand; a webhook workflow uses its saved sample call
     stop(runId: string): Promise<void>
     // A run a spend cap holds goes on: one more cap's worth (the run's, or the agent's for today), and the chats it paused resume
     continueCap(runId: string): Promise<void>
@@ -1256,7 +1263,7 @@ export interface ZumiBotApi {
       draft: WorkflowInput,
       stepId: string,
       input: string
-    ): Promise<{ output?: string; port?: Port; reason?: string; chatId?: string; error?: string; missing?: string[] }>
+    ): Promise<{ output?: string; handed?: string[]; port?: Port; reason?: string; chatId?: string; error?: string; missing?: string[] }>
     draftWebhook(): Promise<{ id: string; url: string; secret: string }>
     dropDraft(id: string): Promise<void>
     webhook(id: string): Promise<{ url: string; secret: string; latest: WebhookCall | null }> // makes the secret if this workflow has none
@@ -1266,7 +1273,7 @@ export interface ZumiBotApi {
     checkMail(trigger: Extract<WorkflowTrigger, { kind: 'email' }>): Promise<{ messages: number } | { error: string }>
     // A chat's /run-workflow: `text` is the composer's text (`/run-workflow <name> <input>`; the bare rest works too). `workflowId`, the
     // Workflows list's pick, wins over the name, whose leading copy is then cut from the input. Problems throw as a manual run's do
-    runFromChat(chatId: string, text: string, workflowId?: string): Promise<WorkflowRunSummary>
+    runFromChat(chatId: string, text: string, workflowId?: string, fileIds?: string[]): Promise<WorkflowRunSummary>
     onChanged(cb: (s: WorkflowsSnapshot) => void): () => void
   }
   inbox: {
@@ -1482,6 +1489,15 @@ export interface ZumiBotApi {
   }
   /** Paired servers (peer-asks.md). Every call that changes something answers with the new view, which never holds a token or a hash. */
   /** The user's own Chromes that may send picked elements (chrome-extension.md). */
+  // The Glance numbers and the phone widget's tokens (docs/architecture/glance.md).
+  glance: {
+    get(): Promise<import('./glance').GlanceSnapshot>
+    tokens(): Promise<import('./glance').GlanceTokensView>
+    createToken(name: string): Promise<{ token: string; view: import('./glance').GlanceTokensView }> // the token is shown this once
+    removeToken(id: string): Promise<import('./glance').GlanceTokensView> // revokes at once
+    onChanged(cb: (s: import('./glance').GlanceSnapshot) => void): () => void
+    onTokens(cb: (v: import('./glance').GlanceTokensView) => void): () => void
+  }
   webPick: {
     list(): Promise<import('./webPick').WebPickView>
     pair(): Promise<{ code: string; expiresAt: number }> // a one-time code for the extension, shown once
@@ -1659,7 +1675,8 @@ export interface ZumiBotApi {
     status(deviceId: string): Promise<NotifyStatus>
     enable(deviceId: string, o: { channel: NotifyChannel; label: string; subscription?: SubscriptionInput }): Promise<NotifyStatus>
     // Never creates a device: an unknown id is { known: false } and the page decides whether to enable again.
-    refresh(deviceId: string, subscription: SubscriptionInput | null): Promise<{ known: boolean }>
+    // badge: this browser's active worker knows the payload's `waiting` key (glance.md).
+    refresh(deviceId: string, subscription: SubscriptionInput | null, badge?: boolean): Promise<{ known: boolean }>
     disable(deviceId: string): Promise<NotifyStatus>
     remove(deviceId: string): Promise<NotifyStatus> // another device
     setPrefs(deviceId: string, t: NotifyToggles): Promise<NotifyStatus>

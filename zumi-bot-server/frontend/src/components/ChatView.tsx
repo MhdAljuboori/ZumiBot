@@ -79,6 +79,7 @@ import { GitChip } from './GitChip'
 import { WebsiteBar } from './WebsiteBar'
 import { PrChip } from './PullRequest'
 import { privateControls } from '../state/localModels'
+import { autoArchivedDays, autoArchiveLabel } from '@zumibot/shared/autoArchive'
 import { worktreeArchiveLine } from '../state/gitStatus'
 import { isWebsiteChat } from '../state/embeds'
 import { WorkflowChatBar } from './WorkflowChatBar'
@@ -570,13 +571,15 @@ export function ChatView({
     </>
   )
   const archiveLine = archived ? worktreeArchiveLine(chat.worktree) : null
+  const quietDays = autoArchivedDays(chat)
+  const archivedAs = quietDays === null ? 'Archived' : autoArchiveLabel(quietDays)
   const archivedNote = archived && (
     <div className="archived-note" role="status" data-testid="archived-note">
       <MenuIcon name="archive" />
       <span className="archived-note-text">
         {chat.asked
-          ? `Archived. A new ask from @${displayName(chat.asked.by)}${chat.asked.peer ? ` on ${chat.asked.peer.label}` : ''} brings it back.`
-          : 'Archived. Sending a message brings it back.'}
+          ? `${archivedAs}. A new ask from @${displayName(chat.asked.by)}${chat.asked.peer ? ` on ${chat.asked.peer.label}` : ''} brings it back.`
+          : `${archivedAs}. Sending a message brings it back.`}
         {archiveLine !== null && (
           <span className="archived-worktree" data-testid="archived-worktree">
             {archiveLine}

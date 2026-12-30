@@ -1,3 +1,7 @@
+import { isRemoteAgent, isLocalAgent } from '@zumibot/shared/engine'
+import { FileField } from './FileField'
+import type { StagedUploads } from '../state/fileField'
+import { AUTOMATION_FILES_MAX, workflowFilesKey } from '@zumibot/shared/automationFiles'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ZUMI_BOT_NAME } from '@zumibot/shared/zumiBot'
 import { displayName } from '@zumibot/shared/frontmatter'
@@ -71,6 +75,9 @@ const EFFORTS: { value: Effort; label: string }[] = [
 ]
 
 interface Props {
+  staged: StagedUploads
+  filesBusy: boolean
+  onFilesBusy(busy: boolean): void
   draft: WorkflowInput
   step: Step
   /** This step's problems from problemsOf. */
@@ -478,6 +485,9 @@ function BrowserWait({ seconds, onSet }: { seconds: number | undefined; onSet: (
 }
 
 export function StepInspector({
+  staged,
+  filesBusy,
+  onFilesBusy,
   draft,
   step,
   problems,
@@ -552,10 +562,32 @@ export function StepInspector({
           : ''
   const commandTarget = useMemo(() => stepCommandAgents(step, agents, chats), [commandKey, step.kind, agents, chats])
   const hasCommands = commandTarget.agents.some((a) => a.error === null && (a.commands ?? []).length > 0)
+  const withFiles = (children: ReactNode): ReactNode => (
+    <FileField
+      files={'files' in step ? (step.files ?? []) : []}
+      savedKey={draft.id ? workflowFilesKey(draft.id) : null}
+      max={AUTOMATION_FILES_MAX}
+      disabledReason={filesBusy ? 'Uploading files' : undefined}
+      staged={staged}
+      onBusy={onFilesBusy}
+      testId="step-files"
+      onChange={(files) =>
+        change((s) => {
+          const { files: _files, ...rest } = s as Step & { files?: unknown }
+          return { ...rest, ...(files.length ? { files } : {}) } as Step
+        })
+      }
+    >
+      {children}
+      {(step.kind === 'llm' || step.kind === 'condition') && (
+        <p className="rt-hint">This step sees images only. Other files pass through to the next step.</p>
+      )}
+    </FileField>
+  )
   // The `/` menu of an Agent, For each, Room or Chat prompt: a pick is saved as `command` while the prompt still starts with its name.
   const promptField = (placeholder: string) => {
     if (step.kind !== 'agent' && step.kind !== 'foreach' && step.kind !== 'room' && step.kind !== 'chat') return null
-    return (
+    return withFiles(
       <TemplateField
         label="Prompt"
         testId="wf-prompt"
@@ -569,6 +601,9 @@ export function StepInspector({
         onPick={(command) => set({ command }, 'command')}
       >
         {hint}
+        {commandTarget.agents.some((a) => isRemoteAgent(a) || isLocalAgent(a)) && (
+          <p className="rt-hint">This agent can't hand files to later steps.</p>
+        )}
         {hasCommands && (
           <div className="rt-hint" data-testid="wf-prompt-command-hint">
             Start with / to run an agent's command.
@@ -872,16 +907,18 @@ export function StepInspector({
               </SearchSelect>
             </label>
           </div>
-          <TemplateField
-            label="Prompt"
-            testId="wf-prompt"
-            value={step.prompt}
-            onChange={(prompt) => set({ prompt }, 'prompt')}
-            fields={fields}
-            placeholder="Summarise {{input}} in three lines"
-          >
-            {hint}
-          </TemplateField>
+          {withFiles(
+            <TemplateField
+              label="Prompt"
+              testId="wf-prompt"
+              value={step.prompt}
+              onChange={(prompt) => set({ prompt }, 'prompt')}
+              fields={fields}
+              placeholder="Summarise {{input}} in three lines"
+            >
+              {hint}
+            </TemplateField>
+          )}
           {/* Cleared means absent: the server's default system prompt then applies, never an empty one. */}
           <TemplateField
             label="System prompt (optional)"
@@ -898,17 +935,19 @@ export function StepInspector({
       body = (
         <>
           <ModelSelect value={step.model} onChange={(model) => set({ model })} testId="wf-condition-model" />
-          <TemplateField
-            label="Question"
-            testId="wf-question"
-            value={step.question}
-            onChange={(question) => set({ question }, 'question')}
-            fields={fields}
-            placeholder="Does the input report a failure?"
-          >
-            {hint}
-            <div className="rt-hint">The step leaves by Yes or No and hands on its own input.</div>
-          </TemplateField>
+          {withFiles(
+            <TemplateField
+              label="Question"
+              testId="wf-question"
+              value={step.question}
+              onChange={(question) => set({ question }, 'question')}
+              fields={fields}
+              placeholder="Does the input report a failure?"
+            >
+              {hint}
+              <div className="rt-hint">The step leaves by Yes or No and hands on its own input.</div>
+            </TemplateField>
+          )}
         </>
       )
       break
@@ -1277,7 +1316,7 @@ export function StepInspector({
         </label>
       )}
       {['llm', 'condition', 'agent', 'foreach', 'http', 'transform', 'browser'].includes(step.kind) && (
-        <StepTest draft={draft} step={step} runs={runs} onOpenChat={onOpenChat} />
+        <StepTest disabled={filesBusy} draft={draft} step={step} runs={runs} onOpenChat={onOpenChat} />
       )}
       {step.kind !== 'trigger' && (
         <button type="button" className="btn wf-remove" data-testid="wf-step-remove" onClick={onRemove}>

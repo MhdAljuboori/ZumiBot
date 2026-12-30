@@ -1039,6 +1039,64 @@ describe('mergeChats with versions', () => {
     expect(both.chats[0].mark).toEqual({ at: 80, from: 7 })
   })
 
+  describe('auto-archive', () => {
+    const DAY = 86_400_000
+    const AT = 100 * DAY
+    const base = { ...meta('c', 'T', 10 * DAY), seenAt: 10 * DAY }
+    const auto = { ...base, archivedAt: AT, autoArchived: { at: AT, days: 30 } }
+    // The same whichever side holds which, or the two machines would disagree after the next sync.
+    const both = (a: object, b: object) => {
+      const f = files([u('x', 1)], [u('x', 1)])
+      const one = mergeChats([a], [b], f.items, f.versions).chats[0]
+      expect(mergeChats([b], [a], f.items, f.versions).chats[0]).toEqual(one)
+      return one
+    }
+    const archived = (c: { archivedAt?: number; unarchivedAt?: number }) => (c.archivedAt ?? 0) > (c.unarchivedAt ?? 0)
+
+    it('carries over, with its days, to a side where the chat was as quiet', () => {
+      const m = both(auto, base)
+      expect(m).toMatchObject({ archivedAt: AT, autoArchived: { at: AT, days: 30 }, updatedAt: 10 * DAY })
+      expect(archived(m)).toBe(true)
+      expect(both({ ...auto, updatedAt: 9 * DAY }, base)).toMatchObject({ autoArchived: { at: AT, days: 30 } })
+    })
+    it('the later of an archive and an unarchive wins', () => {
+      expect(archived(both(auto, { ...auto, unarchivedAt: AT + 5 }))).toBe(false)
+      expect(archived(both(auto, { ...base, archivedAt: 11 * DAY, unarchivedAt: 12 * DAY }))).toBe(true)
+    })
+    it.each([
+      ['opened', { seenAt: AT - DAY }],
+      ['answered', { updatedAt: AT - DAY }],
+      ['a reply came', { replyAt: AT - DAY, seenAt: AT - DAY }],
+      ['unarchived', { archivedAt: AT - 2 * DAY, unarchivedAt: AT - DAY }],
+      ['marked unread', { mark: { at: AT - DAY, from: 0 } }],
+      ['an old reply still unread', { replyAt: 11 * DAY }],
+      ['opened after the other machine archived it', { seenAt: AT + DAY }]
+    ])('is undone when the chat was not quiet on the other machine: %s', (_n, o) => {
+      const m = both(auto, { ...base, ...o })
+      expect(archived(m)).toBe(false)
+      expect(m.unarchivedAt).toBe(AT + 1)
+    })
+    it('exactly the quiet days on the other machine keeps it', () => {
+      expect(archived(both(auto, { ...base, seenAt: AT - 30 * DAY }))).toBe(true)
+      expect(archived(both(auto, { ...base, seenAt: AT - 30 * DAY + 1 }))).toBe(false)
+    })
+    it('looking at it in Archived, once both know of it, keeps it', () => {
+      expect(archived(both(auto, { ...auto, seenAt: AT + DAY }))).toBe(true)
+    })
+    it('a chat the other machine archived by hand stays archived, without the automatic line', () => {
+      const m = both(auto, { ...base, seenAt: AT - DAY, archivedAt: AT - DAY + 1 })
+      expect(archived(m)).toBe(true)
+      expect(m).not.toHaveProperty('autoArchived')
+      expect(both({ ...auto }, { ...base, archivedAt: AT + 5 })).not.toHaveProperty('autoArchived')
+    })
+    it('both machines archived it: the later one, with its own days', () => {
+      expect(both(auto, { ...base, archivedAt: AT + 5, autoArchived: { at: AT + 5, days: 90 } }).autoArchived).toEqual({
+        at: AT + 5,
+        days: 90
+      })
+    })
+  })
+
   it('mergeChats keeps the later archive and unarchive from either side, even on the older meta', () => {
     const f = files([u('x', 1)], [u('x', 1)])
     // Archived on the VPS; the PC's meta is newer for another reason, and the archive still holds.
@@ -2031,6 +2089,32 @@ describe.skipIf(process.platform !== 'linux')('sync', () => {
         const paths = line.match(/Backups: (\S+) \(this PC\), (\S+) \(VPS\)/)!
         expect(existsSync(join(home === pc ? paths[1]! : paths[2]!, 'zumibot-data', folder))).toBe(false)
       }
+  })
+
+  it("keeps each machine's widget tokens (glance-tokens.json) on that machine, never pulled or pushed", async () => {
+    const f = 'glance-tokens.json'
+    for (const home of [pc, vps]) {
+      write(data(home, f), `{"agents":{"gem":{"provider":"acp","command":"${home}","args":[],"authEnv":[]}}}\n`)
+      chmodSync(data(home, f), 0o600)
+    }
+    const [pcBefore, vpsBefore] = [readFileSync(data(pc, f), 'utf8'), readFileSync(data(vps, f), 'utf8')]
+    const run = fakeRun()
+    let pulled = false
+    expect(
+      await go(async (cmd: string, args: string[]) => {
+        const result = await run(cmd, args)
+        if (cmd === 'rsync' && args.includes('bot@vps.example:.local/share/zumibot/')) {
+          pulled = true
+          expect(existsSync(join(args.at(-1)!, f))).toBe(false)
+        }
+        return result
+      })
+    ).toBe(0)
+    expect(pulled).toBe(true)
+    expect(readFileSync(data(pc, f), 'utf8')).toBe(pcBefore)
+    expect(readFileSync(data(vps, f), 'utf8')).toBe(vpsBefore)
+    const push = calls.find((c) => c.cmd === 'rsync' && c.args.at(-1)!.endsWith('/incoming/'))!
+    expect(push.args.some((a) => a.endsWith(f))).toBe(false)
   })
 
   it("keeps each machine's confirmed ACP launches (protocol-launch.json) on that machine, never pulled or pushed", async () => {

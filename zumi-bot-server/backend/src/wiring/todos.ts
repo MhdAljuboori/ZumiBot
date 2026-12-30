@@ -20,6 +20,7 @@ import type { WiringContext } from './context'
 
 export interface TodosNeeds {
   chats: ChatStore
+  handOver?: (chatId: string, agent: string, paths: string[]) => Promise<string>
   files: AttachmentStore
   tmp: Pick<ChatTmp, 'ensure'>
   nightShiftStore: Pick<NightShiftStore, 'open' | 'settings'>
@@ -100,6 +101,7 @@ export async function wireTodos(ctx: Pick<WiringContext, 'config' | 'out' | 'bro
     stop: (chatId, id) => needs.watches().stop(chatId, id)
   }
   const todoIpc = await serveTodoIpc({
+    handOver: needs.handOver,
     service: scrubbedTodos(todos, needs.scrubOf),
     watches: scrubbedWatches(watches, needs.scrubOf),
     reminders: scrubbedReminders(

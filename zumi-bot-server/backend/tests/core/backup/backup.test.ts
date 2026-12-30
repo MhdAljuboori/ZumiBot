@@ -96,6 +96,7 @@ describe('backupScope', () => {
       'channel-tokens.json',
       'peers.json',
       'web-pick.json',
+      'glance-tokens.json',
       'peer-chats',
       'night-shift.json',
       'remembering.json',

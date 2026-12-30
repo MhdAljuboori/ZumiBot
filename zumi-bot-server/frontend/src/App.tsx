@@ -1,3 +1,5 @@
+import { useGlance } from './useGlance'
+import { GlancePage } from './components/GlancePage'
 import { useTurnEtas } from './net/useTurnEtas'
 import { loadUiPref, useUiPref } from './state/uiPrefs'
 import { AUTOPILOT_REFUSALS } from '@zumibot/shared/autopilot'
@@ -275,6 +277,8 @@ import { desktopApprovalPending } from './state/desktopView'
 import { screenPending } from './state/screenShare'
 import {
   MISSION,
+  GLANCE,
+  isGlancePath,
   MISSION_POPOUT,
   VOICE,
   appsPath,
@@ -405,6 +409,7 @@ export default function App() {
     inboxFilter,
     inboxOpenFilter,
     voicePage,
+    glancePage,
     missionPage,
     jump,
     palette,
@@ -443,6 +448,7 @@ export default function App() {
   const [openAfterImport, setOpenAfterImport] = useState<string | null>(null)
   const navToggle = useRef<HTMLButtonElement>(null)
   const { routines, routinesLoaded } = useRoutines()
+  const glance = useGlance(api, !pageMode)
   const workflows = useWorkflows(connection === 'connected' && !noApp)
   const miniApps = useMiniApps(connection === 'connected' && !noApp)
   const welcomeDigest = useWelcomeBack(connection === 'connected' && !noApp)
@@ -834,6 +840,7 @@ export default function App() {
   // On a small screen Settings opened from the account open on their section list, which is their drawer.
   const openSettings = (section: SettingsSection, usageChat: string | null = null, list = false): void => {
     if (popout) return openOutsidePopout(settingsPath(section))
+    navigationStore.setGlancePage(false)
     navigationStore.closeMission() // Ctrl+, and the palette work over Mission Control, which would hide Settings
     navigate(() => {
       navigationStore.openSettings(section, usageChat, list && window.matchMedia(NARROW_QUERY).matches)
@@ -887,6 +894,20 @@ export default function App() {
     })
   }
 
+  // Glance closes as Mission Control does (below).
+  const glancePushed = useRef(false)
+  useEffect(() => {
+    if (!glancePage) glancePushed.current = false
+  }, [glancePage])
+  const closeGlance = (): void => {
+    if (glancePushed.current) {
+      glancePushed.current = false
+      history.back()
+      return
+    }
+    history.replaceState(history.state, '', '/')
+    navigationStore.setGlancePage(false)
+  }
   // Opened from inside the app, Mission Control is a history entry this app pushed, so Close goes back over it; opened by
   // its address, Close replaces it with the root.
   const missionPushed = useRef(false)
@@ -1079,31 +1100,33 @@ export default function App() {
   const wantPath =
     routeChat !== null
       ? null
-      : missionPage !== null
-        ? missionPage.popout
-          ? MISSION_POPOUT
-          : MISSION
-        : voicePage !== null
-          ? VOICE
-          : settings !== null
-            ? settingsPath(settings.section)
-            : inboxPage !== null
-              ? inboxPath(inboxPage.messageId)
-              : todosPage !== null
-                ? todosPath(todosPage.taskId)
-                : archive
-                  ? archivedPath(view.kind === 'chat' ? view.chatId : null)
-                  : mode === 'routines'
-                    ? routineMissing
-                      ? null
-                      : routinesPath(routineView)
-                    : mode === 'workflows'
-                      ? workflowsPath(workflowsRoute.workflowId, workflowsRoute.runId, workflowsRoute.audit === true)
-                      : mode === 'apps'
-                        ? appMissing
-                          ? null
-                          : appsPath(appsRouteId)
-                        : pathFor(view.kind === 'chat' ? view.chatId : null)
+      : glancePage
+        ? GLANCE
+        : missionPage !== null
+          ? missionPage.popout
+            ? MISSION_POPOUT
+            : MISSION
+          : voicePage !== null
+            ? VOICE
+            : settings !== null
+              ? settingsPath(settings.section)
+              : inboxPage !== null
+                ? inboxPath(inboxPage.messageId)
+                : todosPage !== null
+                  ? todosPath(todosPage.taskId)
+                  : archive
+                    ? archivedPath(view.kind === 'chat' ? view.chatId : null)
+                    : mode === 'routines'
+                      ? routineMissing
+                        ? null
+                        : routinesPath(routineView)
+                      : mode === 'workflows'
+                        ? workflowsPath(workflowsRoute.workflowId, workflowsRoute.runId, workflowsRoute.audit === true)
+                        : mode === 'apps'
+                          ? appMissing
+                            ? null
+                            : appsPath(appsRouteId)
+                          : pathFor(view.kind === 'chat' ? view.chatId : null)
   useEffect(() => {
     if (pageMode || wantPath === null || pendingNav) return
     const step = historyStep(location.pathname, wantPath, lastPath.current)
@@ -1221,6 +1244,14 @@ export default function App() {
     navigationStore.setPalette(false)
     if (t.kind === 'action' && t.action === 'shortcuts') return navigationStore.setShortcutSheet(true)
     if (t.kind === 'view' && t.view === 'wrapped') return setWrappedOpen(true)
+    if (t.kind === 'view' && t.view === 'glance') {
+      if (!isGlancePath(location.pathname)) glancePushed.current = true
+      navigationStore.closeMission()
+      navigationStore.setVoicePage(null)
+      navigationStore.setGlancePage(true)
+      return
+    }
+    navigationStore.setGlancePage(false)
     if (t.kind === 'view' && t.view === 'mission') return openMission()
     navigationStore.closeMission() // the palette opens over Mission Control: whatever it picks must show
     if (t.kind === 'view' && t.view === 'todos') return openTodos()
@@ -1727,12 +1758,16 @@ export default function App() {
   // `/run-workflow <name> <input>` in a chat: the server finds the workflow (the Workflows list's pick, else by the name)
   // and starts it with the input.
   const runWorkflowFromChat = async (chatId: string, text: string, workflowId?: string): Promise<void> => {
-    if (startingRuns.current.has(chatId)) return
+    const files = chatsStore.getState().draftFiles[chatId] ?? emptyDraftFiles
+    if (isStaging(files) || startingRuns.current.has(chatId)) return
     startingRuns.current.add(chatId)
     chatsStore.clearSendFeedback(chatId)
     try {
-      const run = await api.workflows.runFromChat(chatId, text, workflowId)
+      const run = await api.workflows.runFromChat(chatId, text, workflowId, readyIds(files))
+      if (run.status === 'failed' && run.failed.length === 0) throw new Error(run.error ?? 'Could not start workflow')
       // A new draft typed while the call was in flight belongs to the next send.
+      const sent = new Set(readyIds(files))
+      chatsStore.updateFiles(chatId, (d) => ({ ...d, files: d.files.filter((f) => f.status !== 'ready' || !sent.has(f.attachment.id)) }))
       chatsStore.clearDraftIf(chatId, text)
       const name = latest.current.workflows.workflows.find((w) => w.id === run.workflowId)?.name
       chatsStore.setSendNotice(chatId, startedNotice(name, run))
@@ -2522,7 +2557,7 @@ export default function App() {
         ? routeChat === null && view.kind === 'chat'
           ? view.chatId
           : null
-        : todosShown || missionPage !== null // Mission Control shows no chat, so its chats still notify
+        : glancePage || todosShown || missionPage !== null // Mission Control shows no chat, so its chats still notify
           ? null
           : routeChat === null && settings === null && (archive || mode === 'agents') && view.kind === 'chat'
             ? view.chatId
@@ -3579,7 +3614,7 @@ export default function App() {
                 />
               )}
               {navOpen && <div className="nav-backdrop" data-testid="nav-backdrop" onClick={closeNav} />}
-              <main className="main" inert={navOpen || voicePage !== null || missionPage !== null}>
+              <main className="main" inert={glancePage || navOpen || voicePage !== null || missionPage !== null}>
                 <SnowLayer />
                 {panelPage ? (
                   <PanelHeader
@@ -4315,6 +4350,26 @@ export default function App() {
                 />
               )}
               <ViewerHost />
+              {glancePage && (
+                <GlancePage
+                  state={glance}
+                  entries={inboxEntries}
+                  chats={chats}
+                  agents={agents}
+                  onClose={closeGlance}
+                  onInbox={() => {
+                    navigationStore.setGlancePage(false)
+                    openInbox()
+                  }}
+                  onOpen={(e) => {
+                    navigationStore.setGlancePage(false)
+                    if ('chatId' in e) openChatFromNotification(e.chatId)
+                    else if (e.kind === 'workflow') openWorkflowRun(e.approval.workflowId, e.approval.runId)
+                    else if (e.kind === 'todo') openCardFromPanel(e.item.id)
+                    else openInbox()
+                  }}
+                />
+              )}
               {missionPage !== null && (
                 <MissionControl
                   chats={chats}

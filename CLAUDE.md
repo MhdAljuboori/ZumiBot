@@ -1,19 +1,19 @@
 # CLAUDE.md
 
-A chat UI for Claude Code agents (`~/.claude/agents/*.md`), alone or in groups. A Node server in a browser (VPS mode) or thin Electron shell (Local mode).
+Claude Code agent chat UI (`~/.claude/agents/*.md`). Node server in browser (VPS) or Electron shell (Local).
 
 ## Commands
 
-Run from root (npm workspaces, Node >= 22).
+Root commands (workspaces, Node >= 22).
 
 ```bash
 npm test
-npx vitest run zumi-bot-server/backend/tests/core/chatService.test.ts # one file
-npx vitest run --project backend -t "name" # a project
+npx vitest run zumi-bot-server/backend/tests/core/chatService.test.ts
+npx vitest run --project backend -t "name"
 npm run typecheck
 npm run lint # promise-safety rules
-npm run build:server # frontend, backend
-npm run build # + desktop shell
+npm run build:server
+npm run build # + desktop
 npm run dev # build:server, then electron-vite
 npm run build:deb
 npm run bump:patch # every workspace + a CHANGELOG section (:minor, :major, bump:set -- X.Y.Z)
@@ -24,10 +24,10 @@ npm run desktop:check # computer use programs
 
 ## Layout
 
-- `zumi-bot-server/shared` – shared types/pure helpers, imported as `@zumibot/shared/<file>` (raw `.ts`). `types.ts` holds the UI/server contract, `ZumiBotApi`.
+- `zumi-bot-server/shared` – shared types/pure helpers, imported as `@zumibot/shared/<file>`. `types.ts` holds the UI/server contract, `ZumiBotApi`.
 - `zumi-bot-server/backend` – Node server/auth/CLI. Vite emits self-contained `dist/server.mjs`, with `dist/login/` and `dist/web/` beside it.
 - `zumi-bot-server/frontend` – React 19 (Tiptap, react-markdown, KaTeX, Mermaid).
-- `zumi-bot-desktop` – Electron (package `zumibot`). Loads the connected server's UI; bundles none.
+- `zumi-bot-desktop` – Electron. Loads the connected server's UI; bundles none.
 - `zumi-bot-docs` – Astro Starlight docs (docs.zumibot.run).
 - `docs/superpowers/` – specs/plans/handoffs.
 
@@ -35,7 +35,7 @@ npm run desktop:check # computer use programs
 
 **Transport.** One WebSocket per tab at `/ws`. Frontend `net/api.ts` implements `ZumiBotApi` on `net/rpc.ts`, sending `{id, method, args}` (`shared/src/rpc.ts`). Backend `rpc/hub.ts` routes `'area:verb'` (`chats:send`, ...) to `rpc/handlers/<area>Handlers.ts`; handlers check args with `rpc/args.ts`. Server events (`chats:push`, ...) go to every tab. `chats:send` settles when its turn ends, so a dropped socket rejects it while the turn runs on, quietly when its message is stored (`quietRejection`, `state/sendFailure.ts`); the reply or error item arrives after reconnect. A new API method touches `ZumiBotApi` (`shared/src/types.ts`), its area's handler, and `frontend/src/net/api.ts`. Uploads (`/api/attachments/stage`) and downloads are HTTP routes (`http/server.ts`).
 
-**Chat items as deltas.** `rpc/itemsFeed.ts` sends only the items past each chat's last pushed list, with a `seq`. The client (`state/itemSync.ts`, `resync.ts`) splices them in, reloading on a gap. Pages load newest-first (`ITEMS_PAGE`); a jump to an old message is one request (`until`). Items rewritten without a push (agent rename): call `feed.reset()`.
+**Chat items as deltas.** `rpc/itemsFeed.ts` sends only the items past each chat's last pushed list, with a `seq`. The client (`state/itemSync.ts`, `resync.ts`) splices them in, reloading on a gap. Pages load newest-first (`ITEMS_PAGE`); old jumps use `until`. Items rewritten without a push (agent rename): call `feed.reset()`.
 
 **Wiring.** `backend/src/app.ts#startServer` locks the data dir, calls one `wire<Area>(ctx, needs)` per area in `src/wiring/` (no DI: [Wiring](docs/architecture/wiring.md)), and listens on `127.0.0.1` only. Entry: `main.ts` → `cli.ts` (`serve | busy | set-password | setup-2fa`).
 
@@ -49,7 +49,7 @@ npm run desktop:check # computer use programs
 
 ## Docs by area
 
-Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Frontend: `rg -l <FileName> docs/architecture`.
+Update area docs. New area: doc, index, pointer. Max 16 KB. Frontend: `rg -l <FileName> docs/architecture`.
 
 - [Wiring](docs/architecture/wiring.md): `src/wiring/`, `app.ts`, `control.ts`
 - [Agent packs](docs/architecture/agent-packs.md): `core/packs/`, `agentPack*.ts`, `AgentPack*.tsx`
@@ -80,7 +80,7 @@ Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Front
 - [Column sections](docs/architecture/list-sections.md)
 - [Routines](docs/architecture/routines.md): `core/routines/`, `core/hooks/`, `RoutineEditor.tsx`
 - [Workflows](docs/architecture/workflows.md): `core/workflows/`, `shared/src/{workflow*,runWorkflow}.ts`, `*Inspector.tsx`, `net/useWorkflows.ts`, `{file,mail}Watchers.ts`
-- [Workflow steps](docs/architecture/workflow-steps.md): `http{Calls,Step}.ts`, `stepRules.ts`, `workflowChat.ts`, `freshStart.ts`
+- [Workflow steps](docs/architecture/workflow-steps.md): `http{Calls,Step}.ts`, `stepRules.ts`, `workflowChat.ts`, `freshStart.ts`; [files](docs/architecture/automation-files.md)
 - [Workflow canvas](docs/architecture/workflow-canvas.md): `Workflow{Canvas,Notes,Groups}.tsx`, `state/workflow*.ts`
 - [Saved history](docs/architecture/definition-history.md): `core/history/`, `HistoryDialog.tsx`
 - [Time-left hint](docs/architecture/turn-eta.md): `turnTimes*.ts`, `turnEta.ts`, `useTurnEtas.ts`
@@ -103,11 +103,12 @@ Read first; update with changes. New area: doc, index, pointer. Max 16 KB. Front
 - [Pause and Resume](docs/architecture/pause-resume.md): `pause*.ts`, `chatTmp.ts`, Pause/Resume UI
 - [Spend caps](docs/architecture/spend-caps.md): `core/caps/`, `shared/src/spendCaps.ts`, `SpendCapInput.tsx`, `dailySpendCap:`
 - [Limit waits](docs/architecture/usage-limit-waits.md): `limit{Resumes,Notice}.ts`
-- [Unread and Archive](docs/architecture/unread-and-archive.md): `readMarks.ts`, `unread.ts`, `archive.ts`, `ArchivedNav.tsx`
+- [Unread and Archive](docs/architecture/unread-and-archive.md): `readMarks.ts`, `unread.ts`, `core/archive/`, `*rchive*.ts*`
 - [Message search](docs/architecture/message-search.md): `core/search/`, `shared/src/search.ts`, `MessageHits.tsx`
 - [Recall](docs/architecture/recall.md): `core/recall/`, `shared/src/recall.ts`
 - [Chat export](docs/architecture/chat-export.md): `core/export/`, `chatExport.ts`, `ExportDialog.tsx`
 - [To-dos, cards, task board](docs/architecture/todos.md): `core/todos/`, `shared/src/todos.ts`, `Todo*.tsx`
+- [Glance](docs/architecture/glance.md): `core/glance/`, `useGlance.ts`, `Glance*.tsx`, phone widget and app badge
 - [Inbox](docs/architecture/inbox.md): `Inbox*.tsx`, `state/inbox.ts`, `workflowMessages.ts`
 - [Welcome back](docs/architecture/welcome-back.md): `core/welcome/`
 - [Reminders](docs/architecture/reminders.md)

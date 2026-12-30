@@ -1,3 +1,5 @@
+import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
+import { AutomationFiles } from '../../src/core/attachments/automationFiles'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -71,8 +73,15 @@ const service = (skills?: AutomationSkills) =>
     ...(skills ? { skills } : {}),
     routines,
     workflows,
-    routineEditing: routineEditing({ store: routines, scheduler: { rearm: async () => {} }, changed: () => {}, newSecret: () => SECRET }),
+    routineEditing: routineEditing({
+      files: new AutomationFiles(new AttachmentStore(join(dir, 'attachments'), () => 'unused')),
+      store: routines,
+      scheduler: { rearm: async () => {} },
+      changed: () => {},
+      newSecret: () => SECRET
+    }),
     workflowEditing: workflowEditing({
+      files: new AutomationFiles(new AttachmentStore(join(dir, 'attachments'), () => 'unused')),
       store: workflows,
       runner: { problems, stopAllOf: async () => {} },
       scheduler: { rearm: async () => {} },
@@ -1370,4 +1379,41 @@ it('private automation transcripts read as missing and ordinary transcripts rema
   chats.set('ordinary', { meta: { ...chatMeta(), id: 'ordinary' }, items: [{ type: 'user', id: 'o', text: 'ordinary-sentinel', ts: 1 }] })
   await expect(run({ op: 'chat_read', chat: 'private' })).rejects.toThrow('No chat with that id')
   expect(await run({ op: 'chat_read', chat: 'ordinary' })).toContain('ordinary-sentinel')
+})
+
+it('shows names to Zumi Bot, keeps them on a round trip and refuses changed lists', async () => {
+  const saved = await saveRoutine(daily())
+  const attachments = new AttachmentStore(join(dir, 'attachments'), () => 'file-one')
+  const staged = await attachments.stageBytes('template.txt', Buffer.from('hello'))
+  if (!staged.ok) throw new Error(staged.error)
+  const files = await new AutomationFiles(attachments).resolve(`routine-${saved.id}`, [staged.attachment])
+  await routines.update(saved.id, (r) => ({ ...r, files }))
+  const got = await runJson({ op: 'routine_get', id: saved.id })
+  expect(got.files).toEqual(['template.txt'])
+  await saveRoutine({ ...got, prompt: 'Updated' })
+  expect((await routines.get(saved.id))?.files).toEqual(files)
+  const current = await runJson({ op: 'routine_get', id: saved.id })
+  await expect(saveRoutine({ ...current, files: [] })).rejects.toThrow('Files are attached in the editor')
+})
+
+it('shows workflow file names, preserves them on edits and refuses changed lists', async () => {
+  const saved = await saveWorkflow(flow())
+  const attachments = new AttachmentStore(join(dir, 'attachments'), () => 'workflow-file')
+  const staged = await attachments.stageBytes('template.txt', Buffer.from('hello'))
+  if (!staged.ok) throw new Error(staged.error)
+  const files = await new AutomationFiles(attachments).resolve(`workflow-${saved.id}`, [staged.attachment])
+  await workflows.update(saved.id, (w) => ({ ...w, steps: w.steps.map((s) => (s.kind === 'agent' ? { ...s, files } : s)) }))
+  const got = await runJson({ op: 'workflow_get', id: saved.id })
+  const steps = got.steps as Record<string, unknown>[]
+  const attached = steps.find((s) => s.kind === 'agent')!
+  expect(attached.files).toEqual(['template.txt'])
+  await saveWorkflow({ ...got, name: 'Updated' })
+  expect((await workflows.get(saved.id))?.steps.find((s) => s.kind === 'agent')).toHaveProperty('files', files)
+  const current = await runJson({ op: 'workflow_get', id: saved.id })
+  await expect(
+    saveWorkflow({
+      ...current,
+      steps: (current.steps as Record<string, unknown>[]).map((s) => (s.kind === 'agent' ? { ...s, files: [] } : s))
+    })
+  ).rejects.toThrow('Files are attached in the editor')
 })

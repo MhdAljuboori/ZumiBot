@@ -22,6 +22,8 @@ Browsers and desktops close once per app (`closeBrowsers`/`closeDesktops` from t
 and their cleanup); a close that cannot be confirmed keeps the data lock (`ctx.cleanupFailed`). The order is guarded by
 `backend/tests/cleanupOrder.test.ts`, through `startServer`'s test hook `io.onCleanup(label)`.
 
+**Auto-archive** (`wiring/autoArchive.ts`) is built right before `createHandlers`, since it reads nearly every area; the archive path it calls lives in the handlers and is handed back through `archiver`. It starts last of all start-up steps, and `stopRuns` closes it.
+
 **Late references.** A service an earlier one calls back into, but built after it, is passed as a getter
 (`runner: () => runner`, read at call time) or a `late()` slot (`wiring/late.ts`: `set`, `get` throws while empty, `peek`
 for callers that skip an early call). Slots filled by a later area: `eventDispatcher` and `stepRuleSave` in `app.ts`;

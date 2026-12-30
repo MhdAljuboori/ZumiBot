@@ -1,3 +1,9 @@
+import { gatherFiles, tooManyStepFiles } from '@zumibot/shared/workflowFiles'
+import { filesNamed, type TemplateCtx } from '@zumibot/shared/workflowTemplate'
+import type { Attachment } from '@zumibot/shared/types'
+import type { Step, Delivery } from '@zumibot/shared/workflows'
+import { AttachmentStore } from '../attachments/attachmentStore'
+import { runFilesKey, STEP_FILES_MAX } from '@zumibot/shared/automationFiles'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 
@@ -35,7 +41,21 @@ export async function removeRunFiles(dataDir: string, runIds: string[]): Promise
   await Promise.all(
     runIds.map(async (id) => {
       const dir = runFilesDir(dataDir, id)
-      if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined)
+      if (dir) {
+        await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined)
+        await new AttachmentStore(join(dataDir, 'attachments'), () => '').removeChat(runFilesKey(id)).catch(() => undefined)
+      }
     })
   )
+}
+
+export const stepFiles = (step: Step): Attachment[] => ('files' in step ? (step.files ?? []) : [])
+export const definitionFiles = (steps: Step[]): Attachment[] => [...new Map(steps.flatMap(stepFiles).map((a) => [a.id, a])).values()]
+
+/** Files follow their deliveries; named files may reach further back. */
+export function gatherVisitFiles(step: Step, inputs: Delivery[], ctx: TemplateCtx): Attachment[] {
+  const text = 'prompt' in step ? step.prompt : step.kind === 'condition' ? step.question : ''
+  const files = gatherFiles(stepFiles(step), inputs, filesNamed(text, ctx))
+  if (files.length > STEP_FILES_MAX) throw new Error(tooManyStepFiles(files.length))
+  return files
 }

@@ -267,6 +267,66 @@ describe('background processes (built bundle, real bridge)', () => {
     c.ws.close()
   }, 60_000)
 
+  // The card is written while the turn runs, and the turn saves its own item list after it: it must be on that list.
+  // Not on Windows: listeners are not scanned there, so no process ever has a preview to offer.
+  const offers = async (c: Client, chatId: string) =>
+    (await c.call<ItemsPage>('chats:items', chatId)).items.filter(
+      (i): i is Extract<ChatItem, { type: 'previewOffer' }> => i.type === 'previewOffer'
+    )
+  const offerSteps = () =>
+    scenario([
+      {
+        tool: 'start',
+        args: {
+          command: `node -e "require('http').createServer((q, r) => r.end('hi')).listen(0, '127.0.0.1', () => console.log('web-up'))"; true`,
+          name: 'web'
+        },
+        save: 'web'
+      },
+      { tool: 'wait', args: { id: { $id: 'web' }, patterns: ['web-up'], timeoutSeconds: 10 }, save: 'waited' },
+      { tool: 'offer_preview', args: { processId: { $id: 'web' } }, save: 'offered' }
+    ])
+
+  it.skipIf(process.platform === 'win32')(
+    'a preview card offered mid-turn is still there after the reply ends',
+    async () => {
+      const { port } = await serve()
+      const c = await connect(port)
+      const chat = await c.call<ChatMeta>('chats:create', 'tester', join(root, 'repo'))
+      const t1 = c.call('chats:send', chat.id, offerSteps(), [])
+      await until(async () => (await pendingCard(c, chat.id)) !== undefined)
+      await c.call('chats:answer', chat.id, (await pendingCard(c, chat.id))!.id, 'allow-once')
+      await t1
+      expect(await entry('offered')).toMatchObject({ text: 'Offered to the user', isError: false })
+      expect(await offers(c, chat.id)).toMatchObject([{ processId: (await entry('web'))!.id }])
+      // Above the reply that points at it.
+      const items = (await c.call<ItemsPage>('chats:items', chat.id)).items
+      expect(items.findIndex((i) => i.type === 'previewOffer')).toBeLessThan(items.findIndex((i) => i.type === 'assistant'))
+      c.ws.close()
+    },
+    60_000
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'in a room the preview card stays too, under the member that offered it',
+    async () => {
+      const { port } = await serve()
+      const c = await connect(port)
+      await writeFile(join(agentsDir, 'helper.md'), '---\nname: helper\ndescription: Second member\n---\nHelper.')
+      await until(async () => (await c.call<{ name: string }[]>('agents:list')).some((a) => a.name === 'helper'))
+      const room = await c.call<ChatMeta>('chats:createGroup', ['tester', 'helper'], join(root, 'repo'), '')
+      const t1 = c.call('chats:send', room.id, `@tester ${offerSteps()}`, [])
+      await until(async () => (await pendingCard(c, room.id)) !== undefined)
+      await c.call('chats:answer', room.id, (await pendingCard(c, room.id))!.id, 'allow-once', 'tester')
+      await t1
+      await until(async () => JSON.stringify((await c.call<ItemsPage>('chats:items', room.id)).items).includes('Process fixture complete.'))
+      expect(await entry('offered')).toMatchObject({ text: 'Offered to the user', isError: false })
+      expect(await offers(c, room.id)).toMatchObject([{ processId: (await entry('web'))!.id, agent: 'tester' }])
+      c.ws.close()
+    },
+    60_000
+  )
+
   it('in a room the wake-up goes to the member that started the process', async () => {
     const { port } = await serve()
     const c = await connect(port)

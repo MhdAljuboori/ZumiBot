@@ -22,6 +22,7 @@ import { ExpandButton, ExpandDialog } from './ExpandDialog'
 import { Markdown } from './Markdown'
 import { AppLink } from './AppLink'
 import type { RunActions } from './VisitPanel'
+import { VisitFiles } from './VisitFiles'
 import { StepIcon, TriggerKindIcon } from './WorkflowIcons'
 
 // A finished run read top to bottom. Every text here came from an agent, a model, a webhook or the user, so it is only
@@ -187,7 +188,8 @@ function TriggerEntry({ trigger, run, timeZone }: { trigger: AuditTrigger; run: 
             json
           />
         )}
-        {trigger.text === '' && <div className="rt-hint wf-audit-none">No input.</div>}
+        <VisitFiles label="Files in" runId={run.id} files={run.files} testId="wf-audit-files-in" />
+        {trigger.text === '' && !run.files?.length && <div className="rt-hint wf-audit-none">No input.</div>}
         {trigger.text && (
           <AuditText
             label={trigger.via === 'webhook' ? 'Body' : 'Input'}
@@ -270,6 +272,7 @@ function Items({ e, ctx, retry, title }: { e: AuditEntry; ctx: Ctx; retry: Retry
                     </span>
                   )}
                 </div>
+                <VisitFiles label="Files handed on" runId={run.id} files={item.handed} testId="wf-audit-files-out" />
                 <AuditText label="Output" text={item.output} testId="wf-audit-item-output" title={title(`Output · Item ${item.n}`)} />
                 {item.error && (
                   <div className="wf-visit-error" data-testid="wf-audit-item-error">
@@ -377,6 +380,14 @@ function Entry({ e, ctx }: { e: AuditEntry; ctx: Ctx }) {
             {requestLine(visit.http)}
           </div>
         )}
+        <VisitFiles label="Files in" runId={run.id} files={visit.files} testId="wf-audit-files-in" into={step} />
+        <VisitFiles
+          label="Files handed on"
+          runId={run.id}
+          files={visit.handed}
+          testId="wf-audit-files-out"
+          by={kind === 'room' ? visit.handed : undefined}
+        />
         <div className={`wf-audit-io${output === undefined ? ' one' : ''}`}>
           <AuditText label="Input" text={visit.input} testId="wf-audit-input" title={title('Input')} />
           {output !== undefined && (

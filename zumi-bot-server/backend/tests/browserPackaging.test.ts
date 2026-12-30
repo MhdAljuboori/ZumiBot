@@ -337,6 +337,7 @@ it('ships the to-do bridge beside the others and routes it from a directory with
       'edit',
       'edit_watch',
       'get_files',
+      'hand_over_files',
       'list',
       'list_watches',
       'ready_for_review',

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { displayName } from '@zumibot/shared/frontmatter'
+import { autoArchivedDays, autoArchiveLabel } from '@zumibot/shared/autoArchive'
 import type { InviteScope } from '@zumibot/shared/invite'
 import type { AgentSummary, ChatMeta } from '@zumibot/shared/types'
 import { archivedLabel, archivedRows, type ArchivedRow } from '../state/archive'
@@ -42,6 +43,11 @@ interface Props {
 
 // From a right-click: at the pointer. From the ⋯ button: right-aligned under it, as the sidebar's menus.
 type Menu = { chat: ChatMeta; x: number; y: number; fromButton: boolean }
+
+const autoLine = (c: ChatMeta): string | null => {
+  const days = autoArchivedDays(c)
+  return days === null ? null : autoArchiveLabel(days)
+}
 
 /** Archived chats and rooms in the sidebar's place, as Settings' list is: Back to chats returns to the sidebar. */
 export function ArchivedNav(p: Props) {
@@ -149,6 +155,11 @@ export function ArchivedNav(p: Props) {
             {folder}
           </span>
           <span className="agent-desc archived-when">{archivedLabel(chat.archivedAt ?? 0, now)}</span>
+          {autoLine(chat) && (
+            <span className="agent-desc archived-when archived-auto" data-testid="archived-auto">
+              {autoLine(chat)}
+            </span>
+          )}
         </span>
       </button>
       <div className="row-actions">

@@ -94,6 +94,7 @@ const routine = (id: string, name: string, target: RoutineTarget): Routine => ({
 })
 
 interface Opts {
+  waitingTotal?: () => Promise<number>
   mode?: ServerMode
   devices?: DeviceRecord[]
   routines?: Record<string, Routine>
@@ -139,6 +140,7 @@ function harness(o: Opts = {}) {
     onOpened: () => {}
   })
   svc = new NotifyService({
+    waitingTotal: o.waitingTotal,
     store: store as unknown as NotifyStore,
     presence,
     mode: o.mode ?? 'vps',
@@ -2274,4 +2276,34 @@ it('private notices hide titles while ordinary notices retain them', async () =>
   expect(JSON.stringify(h.sent)).not.toContain('private-notice-secret')
   expect(JSON.stringify(h.sent)).toContain('ordinary-notice-text')
   expect(h.sent.find((s) => s.payload.chatId === 'c1')?.payload).toMatchObject({ title: 'News' })
+})
+
+describe('Glance push capabilities', () => {
+  it('only opted-in workers get send-time waiting, and old workers refuse that payload', async () => {
+    let n = 7
+    const h = harness({ devices: [pushDev('old'), { ...pushDev('new'), badge: true }], waitingTotal: async () => n })
+    await h.svc.test('old')
+    await h.svc.test('new')
+    const oldKeys = ['v', 'kind', 'tag', 'chatId', 'title', 'agent', 'at', 'run', 'body', 'message', 'inbox']
+    const oldAccepts = (p: NotifyPayload) => Object.keys(p).every((k) => oldKeys.includes(k))
+    expect(oldAccepts(h.sent[0].payload)).toBe(true)
+    expect(oldAccepts(h.sent[1].payload)).toBe(false)
+    expect(h.sent[1].payload.waiting).toBe(7)
+    n = 8
+    await h.svc.test('new')
+    expect(h.sent[2].payload.waiting).toBe(8)
+  })
+  it('still sends without waiting when its source fails, and paused clears it', async () => {
+    const h = harness({
+      devices: [{ ...pushDev('new'), badge: true }],
+      waitingTotal: async () => {
+        throw Error('private')
+      }
+    })
+    await h.svc.test('new')
+    expect(h.sent[0].payload.waiting).toBeUndefined()
+    h.svc.sessionEnded('k1')
+    await flush()
+    expect(h.sent.at(-1)?.payload).toMatchObject({ kind: 'paused', waiting: 0 })
+  })
 })

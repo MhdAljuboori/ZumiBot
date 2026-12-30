@@ -82,6 +82,16 @@ export class HistoryStore<D> {
     await writeFileAtomic(this.file(id), JSON.stringify(file))
   }
 
+  /** Cleanup requires an intact history, including after a corrupt file was moved aside. */
+  retained(id: string): Promise<DefinitionVersion<D>[] | null> {
+    return this.run(id, async () => {
+      if ((await fs.readdir(this.dir)).some((name) => name.startsWith(`${id}.json.corrupt-`))) return null
+      const value = JSON.parse(await fs.readFile(this.file(id), 'utf8')) as HistoryFile<D>
+      if (value.v !== 1 || !Array.isArray(value.versions) || !value.versions.every(isVersion)) return null
+      return value.versions
+    })
+  }
+
   list(id: string): Promise<DefinitionVersion<D>[]> {
     return this.run(id, () => this.read(id))
   }

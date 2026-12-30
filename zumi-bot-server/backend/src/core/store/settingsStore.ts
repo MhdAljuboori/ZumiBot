@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { isAccent, isThemePref, type AppSettings } from '@zumibot/shared/types'
+import { autoArchiveDaysOf } from '@zumibot/shared/autoArchive'
 import { KEEP_WARM_DEFAULT, keepWarmOf } from '@zumibot/shared/keepWarm'
 import { uiPrefsOf, type UiPrefs } from '@zumibot/shared/uiPrefs'
 import { writeFileAtomic } from '../fsutil'
@@ -17,6 +18,7 @@ const defaults = (): AppSettings => ({
   autoskill: true,
   welcomeBack: true,
   keepWarm: { ...KEEP_WARM_DEFAULT },
+  autoArchiveDays: 0,
   worktreeFolders: []
 })
 
@@ -73,6 +75,7 @@ export class SettingsStore {
         autoskill: raw.autoskill !== false,
         welcomeBack: raw.welcomeBack !== false,
         keepWarm: keepWarmOf(raw.keepWarm),
+        autoArchiveDays: autoArchiveDaysOf(raw.autoArchiveDays),
         worktreeFolders: Array.isArray(raw.worktreeFolders) ? raw.worktreeFolders.filter((f): f is string => typeof f === 'string') : [],
         // Absent until one is chosen, so a page can tell a choice from the default.
         ...(Object.keys(uiPrefs).length > 0 ? { uiPrefs } : {}),

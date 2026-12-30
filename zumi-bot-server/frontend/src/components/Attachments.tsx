@@ -97,11 +97,24 @@ export function AttachmentChip({
 }
 
 /** The files waiting in the composer: thumbnails for images, chips for the rest. */
-export function DraftAttachments({ files, onRemove }: { files: DraftFile[]; onRemove: (key: string) => void }) {
+export function DraftAttachments({
+  files,
+  onRemove,
+  urlOf
+}: {
+  files: DraftFile[]
+  onRemove: (key: string) => void
+  urlOf?: (file: Attachment) => string
+}) {
   if (files.length === 0) return null
   // Opens the in-app viewer on this file, with the other staged ones a step away.
   const view = (key: string) => (): void => {
-    const items = draftItems(files, previewUrl)
+    const items = draftItems(files, previewUrl).map((item) => {
+      const file = files.find((f) => f.status === 'ready' && f.attachment.id === item.key)
+      return urlOf && file?.status === 'ready'
+        ? { ...item, url: urlOf(file.attachment), download: `${urlOf(file.attachment)}?download=1` }
+        : item
+    })
     viewer.open(
       items,
       items.findIndex((i) => i.key === key)
@@ -114,7 +127,7 @@ export function DraftAttachments({ files, onRemove }: { files: DraftFile[]; onRe
           {f.status === 'ready' && isThumbnail(f.attachment) ? (
             <>
               <AttachmentThumb
-                url={previewUrl(f.attachment.id) ?? attachmentUrl(null, f.attachment.id)}
+                url={urlOf?.(f.attachment) ?? previewUrl(f.attachment.id) ?? attachmentUrl(null, f.attachment.id)}
                 name={f.name}
                 onOpen={view(f.attachment.id)}
               />

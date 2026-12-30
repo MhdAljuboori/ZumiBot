@@ -45,7 +45,8 @@ export const TODO_TOOLS = [
   'mcp__zumibot_todos__edit_watch',
   'mcp__zumibot_todos__list_watches',
   'mcp__zumibot_todos__stop_watch',
-  'mcp__zumibot_todos__remind'
+  'mcp__zumibot_todos__remind',
+  'mcp__zumibot_todos__hand_over_files'
 ] as const
 
 export type TodoBy = 'user' | string // agent name otherwise

@@ -1,4 +1,5 @@
 import { basename } from 'node:path'
+import { AUTO_ARCHIVE_DAYS, isAutoArchiveDays, type AutoArchiveDays } from '@zumibot/shared/autoArchive'
 import { KEEP_WARM_CHAT_HOURS, KEEP_WARM_ROOM_HOURS, keepWarmOf } from '@zumibot/shared/keepWarm'
 import { isAccent, isThemePref, type Accent, type ThemePref } from '@zumibot/shared/types'
 import { UI_PREFS, type UiPrefs } from '@zumibot/shared/uiPrefs'
@@ -8,6 +9,8 @@ import type { AreaHandlers, HandlerDeps } from './deps'
 export type AppHandlerDeps = Pick<
   HandlerDeps,
   | 'account'
+  | 'autoArchive'
+  | 'autoArchiveChanged'
   | 'builtInCwd'
   | 'claude'
   | 'home'
@@ -38,6 +41,11 @@ function uiPrefsPatch(v: unknown): Partial<UiPrefs> {
 
 function accentOf(v: unknown): Accent {
   if (!isAccent(v)) throw new TypeError('accent must be blue, teal, coral or graphite')
+  return v
+}
+
+function quietDays(v: unknown): AutoArchiveDays {
+  if (!isAutoArchiveDays(v)) throw new TypeError(`days must be one of ${AUTO_ARCHIVE_DAYS.join(', ')}`)
   return v
 }
 
@@ -110,6 +118,15 @@ export function createAppHandlers(d: AppHandlerDeps): AreaHandlers {
       await settings.set({ keepWarm })
       return keepWarm
     },
+    'app:getAutoArchive': async () => (await settings.get()).autoArchiveDays,
+    'app:setAutoArchive': async (v) => {
+      const autoArchiveDays = quietDays(v)
+      await settings.set({ autoArchiveDays })
+      d.autoArchiveChanged(autoArchiveDays)
+      d.autoArchive.changed()
+      return autoArchiveDays
+    },
+    'app:countAutoArchive': (v) => d.autoArchive.count(quietDays(v)),
     'app:setTimeZone': async (tz) => {
       await settings.setTimeZone(str(tz, 'tz'))
     },

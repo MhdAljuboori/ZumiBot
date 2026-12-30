@@ -15,7 +15,9 @@ export {
   todosFromPath,
   todosPath,
   voiceFromPath,
-  workflowsPath
+  workflowsPath,
+  GLANCE,
+  isGlancePath
 } from '@zumibot/shared/appPaths'
 
 const SETTINGS = '/settings'
@@ -29,6 +31,7 @@ export const SETTINGS_SECTIONS = [
   'channels',
   'peers',
   'chrome',
+  'widget',
   'invites',
   'website',
   'audit',

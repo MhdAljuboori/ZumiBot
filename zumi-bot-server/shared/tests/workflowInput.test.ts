@@ -347,3 +347,17 @@ describe('browser steps in parseStep', () => {
     expect(parseStep(step({ actions: [] }))).toMatchObject({ actions: [] })
   })
 })
+
+describe('step files', () => {
+  const file = { id: '12345678-1234-1234-1234-123456789abc', name: 'brief.txt', mime: 'text/plain', size: 4, kind: 'file' }
+  const base = { id: 's', handle: 's', name: 'Step', x: 0, y: 0 }
+  it('keeps files only on supported steps and omits empty files', () => {
+    const agent = { ...base, kind: 'agent', agent: 'A', cwd: '', prompt: 'Read' }
+    expect(parseStep({ ...agent, files: [file] })).toHaveProperty('files', [file])
+    expect(parseStep({ ...agent, files: [] })).not.toHaveProperty('files')
+    expect(parseStep({ ...base, kind: 'wait', minutes: 1, files: [file] })).not.toHaveProperty('files')
+  })
+  it('refuses repeated ids across one step', () => {
+    expect(() => parseStep({ ...base, kind: 'condition', question: 'Yes?', files: [file, file] })).toThrow()
+  })
+})

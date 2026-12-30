@@ -1801,8 +1801,13 @@ describe('ChatService', () => {
       const input = bash('ls')
       const { p } = await hold(c.id, [tool('t1'), req('r1', 't1', input)])
       expect(counts()).toEqual([1])
+      expect(svc.waitingCards()).toBe(1)
       svc.setRemotePending(c.id, 'k1', 2)
       expect(svc.pendingCount(c.id)).toBe(3)
+      expect(svc.waitingCards()).toBe(3)
+      svc.setRemotePending(c.id, 'elsewhere', 4, 'helper', true)
+      expect(svc.waitingCards()).toBe(3)
+      svc.setRemotePending(c.id, 'elsewhere', 0, 'helper', true)
       expect(svc.pendingCounts()[c.id]).toBe(3)
       svc.setRemotePending(c.id, 'k2', 1)
       svc.setRemotePending(c.id, 'k2', 1) // no change, no push
@@ -1811,7 +1816,7 @@ describe('ChatService', () => {
       expect(svc.pendingCount(c.id)).toBe(2)
       svc.setRemotePending(c.id, 'k2', 0, 'helper')
       expect(svc.pendingCount(c.id)).toBe(1)
-      expect(counts()).toEqual([1, 3, 4, 2, 1])
+      expect(counts()).toEqual([1, 3, 7, 3, 4, 2, 1])
       expect(pushes.filter((x) => x.kind === 'approvals').at(-1)).toMatchObject({ agent: 'helper' })
       svc.stop(c.id)
       await p

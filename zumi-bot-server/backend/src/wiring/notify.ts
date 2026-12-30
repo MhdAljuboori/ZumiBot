@@ -16,6 +16,7 @@ import type { ItemsFeed } from '../rpc/itemsFeed'
 import type { WiringContext } from './context'
 
 export interface NotifyNeeds {
+  waitingTotal?: () => Promise<number>
   chats: ChatStore
   routineStore: RoutineStore
   feed: ItemsFeed
@@ -71,6 +72,7 @@ export function wireNotify(ctx: Pick<WiringContext, 'config' | 'dataDir' | 'broa
     }
   })
   const notify = new NotifyService({
+    waitingTotal: needs.waitingTotal,
     store: notifyStore,
     presence,
     mode: config.mode,

@@ -1,9 +1,18 @@
+import { imageBlocks, refsOf } from '../attachments/content'
+import { HAND_OVER_RULE } from './workflowPrompt'
+import { outFiles, readsStepImage } from '@zumibot/shared/workflowFiles'
+import { AutomationFiles } from '../attachments/automationFiles'
+import type { AttachmentStore } from '../attachments/attachmentStore'
+import type { ImageBlock } from '../chat/controlProtocol'
+import { fileGoneText, INLINE_IMAGES_MAX, runFilesKey, workflowFilesKey, AUTOMATION_FILES_MAX } from '@zumibot/shared/automationFiles'
+import { stageErrors } from '@zumibot/shared/attachments'
+import { definitionFiles, gatherVisitFiles } from './workflowFiles'
 import { isAbsolute } from 'node:path'
-import { isRemoteAgent } from '@zumibot/shared/engine'
+import { isRemoteAgent, isLocalAgent } from '@zumibot/shared/engine'
 import { LIMIT_RESUME_MARGIN_MS } from '@zumibot/shared/limitResume'
 import { effectiveLimit, raisedLimit, reached, type CapHold } from '@zumibot/shared/spendCaps'
 import { ROUTINE_MAX_LIMIT_WAITS, type ConditionCheck, type WebhookCall } from '@zumibot/shared/routines'
-import type { AgentSummary, ChatMeta, ChatPush, WorkflowSent } from '@zumibot/shared/types'
+import type { Attachment, AgentSummary, ChatMeta, ChatPush, WorkflowSent } from '@zumibot/shared/types'
 import { capHit, deliver, joinText, newState, outcome, retryAllowance, takeStarts } from '@zumibot/shared/workflowEngine'
 import {
   concurrencyOf,
@@ -109,6 +118,7 @@ const liveOf = (r: Pick<WorkflowRun, 'visits'>, ctx: CapContext): number => {
 }
 
 export interface WorkflowRunnerDeps {
+  files?: AttachmentStore
   store: WorkflowStore
   bare: Pick<BareCalls, 'llm' | 'condition' | 'stopAll'>
   chats: Pick<ChatStore, 'get' | 'create' | 'update' | 'updateGroup' | 'patchInPlace' | 'loadItems' | 'loadVersions'>
@@ -208,12 +218,13 @@ type ChatStepT = Extract<Step, { kind: 'chat' }>
 type ForEachStep = Extract<Step, { kind: 'foreach' }>
 type HttpStep = Extract<Step, { kind: 'http' }>
 type SubStep = Extract<Step, { kind: 'workflow' }>
-export type VisitEnd = Pick<Visit, 'output' | 'port' | 'reason' | 'note' | 'error' | 'costUsd' | 'missing' | 'http'> & {
+export type VisitEnd = Pick<Visit, 'output' | 'port' | 'reason' | 'note' | 'error' | 'costUsd' | 'missing' | 'http' | 'handed'> & {
   status: 'done' | 'failed'
 }
 type Draft = Pick<Workflow, 'name' | 'timeZone' | 'trigger' | 'steps' | 'edges'> & { id?: string | null }
-type CtxSource = Pick<WorkflowRun, 'snapshot' | 'visits' | 'input' | 'call' | 'parent'> & { via?: WorkflowRun['via'] }
+type CtxSource = Pick<WorkflowRun, 'snapshot' | 'visits' | 'input' | 'call' | 'parent' | 'files'> & { via?: WorkflowRun['via'] }
 export interface StepTest {
+  handed?: string[]
   output?: string
   port?: Port
   reason?: string
@@ -277,10 +288,11 @@ function findSlot(r: Pick<WorkflowRun, 'visits'>, id: string): { visit: Visit; i
   return null
 }
 
-type SlotKeys = Pick<Slot, 'chatId' | 'messageId' | 'until' | 'paused' | 'capPaused' | 'resumes' | 'capped'>
-const SLOT_KEYS = ['chatId', 'messageId', 'until', 'paused', 'capPaused', 'resumes', 'capped'] as const
+type SlotKeys = Pick<Slot, 'chatId' | 'messageId' | 'until' | 'paused' | 'capPaused' | 'resumes' | 'capped' | 'handed'>
+const SLOT_KEYS = ['chatId', 'messageId', 'until', 'paused', 'capPaused', 'resumes', 'capped', 'handed'] as const
 // Only the keys it holds, so a stored visit never gains an undefined one.
 const heldKeys = (s: SlotKeys): SlotKeys => ({
+  ...(s.handed !== undefined ? { handed: s.handed } : {}),
   ...(s.chatId !== undefined ? { chatId: s.chatId } : {}),
   ...(s.messageId !== undefined ? { messageId: s.messageId } : {}),
   ...(s.until !== undefined ? { until: s.until } : {}),
@@ -323,14 +335,28 @@ function latestByStep(visits: Visit[]): Visit[] {
   return [...latest.values()]
 }
 
-/**
- * What a finished run hands back to the Sub-workflow step that started it: its end visits' outputs (done visits whose
- * port has no edge leaving it, the latest per step, by end time), one as it is, several labelled by step name.
- */
-export function childOutput(r: Pick<WorkflowRun, 'snapshot' | 'visits'>): string {
-  const ends = latestByStep(
+// Done visits whose port has no edge leaving it, the latest per step, by end time.
+function endVisits(r: Pick<WorkflowRun, 'snapshot' | 'visits'>): Visit[] {
+  return latestByStep(
     r.visits.filter((v) => v.status === 'done' && !r.snapshot.edges.some((e) => e.from === v.stepId && e.port === v.port))
   ).sort((a, b) => (a.endedAt ?? 0) - (b.endedAt ?? 0))
+}
+
+/** The files a finished run hands back with its output: what its end visits handed on. */
+function childFiles(r: Pick<WorkflowRun, 'snapshot' | 'visits'>): Attachment[] {
+  const files = endVisits(r).flatMap((v) => {
+    const step = stepOf(r, v.stepId)
+    return step ? outFiles(step, v) : []
+  })
+  return [...new Map(files.map((f) => [f.id, f])).values()]
+}
+
+/**
+ * What a finished run hands back to the Sub-workflow step that started it: its end visits' outputs, one as it is, several
+ * labelled by step name.
+ */
+export function childOutput(r: Pick<WorkflowRun, 'snapshot' | 'visits'>): string {
+  const ends = endVisits(r)
   const names = Object.fromEntries(r.snapshot.steps.map((s) => [s.id, s.name]))
   return joinText(
     ends.map((v) => ({ edgeId: v.id, from: v.stepId, text: v.output ?? '' })),
@@ -352,7 +378,7 @@ function contextOf(
   const outputs: TemplateCtx['outputs'] = {}
   for (const v of r.visits) {
     const s = v.status === 'done' && v.output !== undefined ? stepOf(r, v.stepId) : undefined
-    if (s) outputs[s.handle] = { name: s.name, text: v.output! }
+    if (s) outputs[s.handle] = { name: s.name, text: v.output!, files: outFiles(s, v) }
   }
   // A sub-workflow's trigger text came from its parent's steps, and an event's from a reply, mail or file name, so a model reads it
   // as material, not as the user's typing. A chat run is the user's own /run-workflow text, so it stays raw.
@@ -361,7 +387,12 @@ function contextOf(
       inputs,
       names,
       outputs,
-      trigger: { text: r.input ?? null, call: r.call ?? null, ...(r.parent || r.via === 'event' ? { material: true } : {}) }
+      trigger: {
+        ...(r.files?.length ? { files: r.files } : {}),
+        text: r.input ?? null,
+        call: r.call ?? null,
+        ...(r.parent || r.via === 'event' ? { material: true } : {})
+      }
     },
     handles
   }
@@ -445,6 +476,7 @@ export class WorkflowRunner {
     w: Workflow,
     via: WorkflowRun['via'],
     o: {
+      fileIds?: string[]
       late?: boolean
       call?: WebhookCall
       input?: string
@@ -517,7 +549,7 @@ export class WorkflowRunner {
           const state = failed.error === CAP_TEXT ? retryAllowance(cur, failed.stepId) : { ...cur, halted: false }
           // A For each visit runs only what did not finish; done items carry their outputs into the new visit.
           const items = failed.items && retryItems(failed.items, () => this.d.newId(), itemId)
-          return this.open({ ...cur, ...state }, failed.stepId, failed.inputs, begun, items)
+          return this.open({ ...cur, ...state }, failed.stepId, failed.inputs, begun, items, failed.files)
         })
         if (!updated) {
           if (!unfinished(r)) this.forget(runId) // nothing was retried: an ended run keeps nothing in memory
@@ -601,7 +633,7 @@ export class WorkflowRunner {
       ...(call ? { call } : {}),
       ...(isEventKind(t.kind) ? { via: 'event' as const } : {})
     }
-    if (step.kind === 'agent' || step.kind === 'foreach') return this.testAgent(w.name, step, src, inputs, input)
+    if (step.kind === 'agent' || step.kind === 'foreach') return this.testAgent(w.name, step, src, inputs, input, w.id ?? null)
     if (step.kind === 'transform') {
       const res = runTransform(input, step.fields, step.format)
       const missing = res.missing.length ? { missing: res.missing } : {}
@@ -611,6 +643,9 @@ export class WorkflowRunner {
     if (step.kind === 'browser') return this.testBrowser(step, src, inputs)
     if (step.kind !== 'llm' && step.kind !== 'condition') throw new Error(NO_TEST)
     const p = promptsOf(src, step, inputs, { [TEST_FROM]: TEST_NAME })
+    const read = await this.stepImages(workflowFilesKey(w.id ?? ''), step.files ?? [], true)
+    if ('error' in read) return { error: read.error }
+    const images = read.images.length ? { images: read.images } : {}
     const signal = new AbortController().signal // bare.stopAll() still ends it at shutdown
     const res =
       step.kind === 'llm'
@@ -620,6 +655,7 @@ export class WorkflowRunner {
               model: step.model,
               ...(step.effort ? { effort: step.effort } : {}),
               ...(p.system !== undefined ? { system: p.system } : {}),
+              ...images,
               prompt: p.prompt
             },
             signal
@@ -628,6 +664,7 @@ export class WorkflowRunner {
             {
               source: 'open', // Workflow material, not a stored chat transcript.
               model: step.model,
+              ...images,
               prompt: p.prompt
             },
             signal
@@ -640,6 +677,10 @@ export class WorkflowRunner {
   }
 
   // Agent steps follow their chats through these, wired to ChatService's idle and push and to the chat handlers.
+  handOverFiles(chatId: string, agent: string, paths: string[], hidden: string[]): Promise<string> {
+    return this.agentSteps.handOver(chatId, agent, paths, hidden)
+  }
+
   chatIdle(chatId: string): void {
     this.agentSteps.chatIdle(chatId)
   }
@@ -781,6 +822,8 @@ export class WorkflowRunner {
     w: Workflow,
     via: WorkflowRun['via'],
     o: {
+      inheritedFiles?: { key: string; files: Attachment[] }
+      fileIds?: string[]
       late?: boolean
       call?: WebhookCall
       input?: string
@@ -842,6 +885,7 @@ export class WorkflowRunner {
     // Held from the cap check until the run is live, so starts racing through the awaits below cannot pass the cap.
     this.reserved.set(w.id, (this.reserved.get(w.id) ?? 0) + 1)
     let holding = true
+    let written = false
     const release = (): void => {
       if (!holding) return
       holding = false
@@ -868,11 +912,35 @@ export class WorkflowRunner {
         // Like the problems above: an event workflow fails on every event, and only the first of a streak pushes.
         return await endAs('failed', uncapped, {}, via === 'event' && (await this.failedOn(w.id, uncapped)))
       }
+      try {
+        const ids = o.fileIds ?? []
+        if (ids.length > AUTOMATION_FILES_MAX || new Set(ids).size !== ids.length || ids.some((id) => !/^[A-Za-z0-9-]+$/.test(id)))
+          throw new Error('At most 10 unique file ids are allowed')
+        const wanted = definitionFiles(snapshot.steps)
+        if (wanted.length || ids.length || o.inheritedFiles?.files.length) {
+          if (!this.d.files) throw new Error('File storage is unavailable')
+          const files = new AutomationFiles(this.d.files)
+          // Check every staged input before copying or consuming any of them.
+          for (const id of ids) if (!(await this.d.files.stagedFile(id))) throw new Error(stageErrors.GONE)
+          await files.copy(workflowFilesKey(w.id), runFilesKey(run.id), wanted)
+          if (o.inheritedFiles) {
+            await files.copy(o.inheritedFiles.key, runFilesKey(run.id), o.inheritedFiles.files)
+            if (o.inheritedFiles.files.length) run.files = o.inheritedFiles.files
+          }
+          const own = await this.d.files.commit(runFilesKey(run.id), ids)
+          if (own.length) run.files = own
+        }
+      } catch (error) {
+        await this.d.files?.removeChat(runFilesKey(run.id))
+        if (via === 'manual' || via === 'chat') throw error
+        return await endAs('failed', error instanceof Error ? error.message : 'Could not copy files')
+      }
       const trigger = snapshot.steps.find((s) => s.kind === 'trigger')!
       const now = this.d.now()
       const first: Visit = {
         id: this.d.newId(),
         stepId: trigger.id,
+        ...(run.files?.length ? { files: run.files } : {}),
         n: 1,
         status: 'done',
         input: '',
@@ -886,6 +954,7 @@ export class WorkflowRunner {
       const withTrigger: WorkflowRun = { ...run, visits: [first] }
       const stored: WorkflowRun = { ...withTrigger, ...deliver(withTrigger, first) }
       await this.d.store.addRun(stored)
+      written = true
       this.live.set(
         stored.id,
         this.newLive(w.id, { name: w.name, timeZone: w.timeZone, limitPolicy: w.limitPolicy }, 'running', depthOf(stored))
@@ -898,6 +967,10 @@ export class WorkflowRunner {
         else await this.advance(stored.id, (cur) => (unfinished(cur) ? cur : null))
         return summaryOf((await this.d.store.getRun(stored.id)) ?? stored)
       })
+    } catch (error) {
+      // A stored run keeps its files: Retry needs them, and they go with the run.
+      if (!written) await this.d.files?.removeChat(runFilesKey(run.id))
+      throw error
     } finally {
       release()
     }
@@ -1033,12 +1106,28 @@ export class WorkflowRunner {
   // The parent's visit ends as its child did; the child's cost is the visit's. A stop is the user's doing, not the step's.
   private async settleChild(p: Pick<RunParent, 'runId' | 'visitId'>, child: WorkflowRun): Promise<void> {
     const usd = runCostUsd(child)
-    const [end, cause]: [VisitEnd, Cause] =
+    let [end, cause]: [VisitEnd, Cause] =
       child.status === 'done'
         ? [{ status: 'done', output: childOutput(child), port: 'out' }, 'step']
         : child.status === 'stopped'
           ? [{ status: 'failed', error: SUB_STOPPED }, 'user']
           : [{ status: 'failed', error: subFailed(child.error) }, 'step']
+    if (child.status === 'done') {
+      const result = childFiles(child)
+      try {
+        if (result.length) {
+          if (!this.d.files) throw new Error('File storage is unavailable')
+          await new AutomationFiles(this.d.files).copy(runFilesKey(child.id), runFilesKey(p.runId), result)
+          end = {
+            ...end,
+            handed: result.map((f) => ({ ...f, path: 'path' in f ? String(f.path) : f.name, by: 'by' in f ? String(f.by) : '' }))
+          }
+        }
+      } catch (error) {
+        end = { status: 'failed', error: error instanceof Error ? error.message : 'Could not copy child files' }
+        cause = 'step'
+      }
+    }
     const ended = await this.advance(p.runId, (cur) => {
       const v = cur.visits.find((x) => x.id === p.visitId)
       return v?.childRunId === child.id ? this.endVisit(cur, p.visitId, (x) => ({ ...end, ...paid(x, usd) }), cause) : null
@@ -1101,7 +1190,14 @@ export class WorkflowRunner {
    * A new visit of a step: failed at once past a cap (or with a list it cannot run), else prepared to begin once written.
    * carried: a For each Retry's items; without them a For each visit splits its input into a fresh list.
    */
-  private open(r: WorkflowRun, stepId: string, inputs: Delivery[], begun: Begun[], carried?: ItemRun[]): WorkflowRun {
+  private open(
+    r: WorkflowRun,
+    stepId: string,
+    inputs: Delivery[],
+    begun: Begun[],
+    carried?: ItemRun[],
+    retryFiles?: Visit['files']
+  ): WorkflowRun {
     const names = Object.fromEntries(r.snapshot.steps.map((s) => [s.id, s.name]))
     const now = this.d.now()
     const visit: Visit = {
@@ -1121,6 +1217,12 @@ export class WorkflowRunner {
     const step = stepOf(r, stepId)
     if (!step || step.kind === 'trigger') return fail(MISSING_STEP)
     if (capHit(r, stepId)) return fail(CAP_TEXT)
+    try {
+      const files = retryFiles ?? gatherVisitFiles(step, inputs, contextOf(r, inputs).ctx)
+      if (files.length) visit.files = files
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : 'Could not gather files')
+    }
     let started: ItemRun[] = []
     if (step.kind === 'foreach') {
       let items = carried
@@ -1234,19 +1336,39 @@ export class WorkflowRunner {
           this.agentTarget(r, visit, step),
           b.prompt ?? '',
           { saved: step.prompt, pick: step.command },
-          (chatId) => this.handOver(r, visit, step, chatId)
+          (chatId) => this.handOver(r, visit, step, chatId),
+          visit.files
         )
         return
       case 'room':
-        await this.agentSteps.start(r, this.roomTarget(r, visit, step), b.prompt ?? '', { saved: step.prompt, pick: step.command })
+        await this.agentSteps.start(
+          r,
+          this.roomTarget(r, visit, step),
+          b.prompt ?? '',
+          { saved: step.prompt, pick: step.command },
+          undefined,
+          visit.files
+        )
         return
       case 'chat': {
         // A Chat step's chat has no workflow paragraph in its system prompt (its cache must not change), so the rule rides
         // in the message, after the blocks, which keeps a leading /command first. Never to a remote agent: its host is sent
         // none of ZumiBot's own text (Rulings 13).
         const prompt = b.prompt ?? ''
-        const text = prompt.includes('<input') && !(await this.remoteChat(step.chat)) ? `${prompt}\n\n${MATERIAL_RULE}` : prompt
-        await this.agentSteps.start(r, this.chatTarget(r, visit, step), text, { saved: step.prompt, pick: step.command })
+        const remote = await this.remoteChat(step.chat)
+        const chat = await this.d.chats.get(step.chat)
+        const local = chat && !chat.group && isLocalAgent((await this.d.agents()).find((a) => a.name === chat.agentName))
+        const text = remote
+          ? prompt
+          : `${prompt}${prompt.includes('<input') ? `\n\n${MATERIAL_RULE}` : ''}${local ? '' : `\n\n${HAND_OVER_RULE}`}`
+        await this.agentSteps.start(
+          r,
+          this.chatTarget(r, visit, step),
+          text,
+          { saved: step.prompt, pick: step.command },
+          undefined,
+          visit.files
+        )
         return
       }
       case 'foreach':
@@ -1413,7 +1535,12 @@ export class WorkflowRunner {
       depth
     }
     try {
-      await this.start(child, 'workflow', { input, runId: visit.childRunId, parent })
+      await this.start(child, 'workflow', {
+        input,
+        runId: visit.childRunId,
+        parent,
+        inheritedFiles: { key: runFilesKey(r.id), files: visit.files ?? [] }
+      })
     } catch (error) {
       logError(error)
       await fail(SUB_START_FAILED)
@@ -1457,7 +1584,9 @@ export class WorkflowRunner {
         link: { workflowId: r.workflowId, runId: r.id, stepId: step.id, name, item: { n: item.n, total } }
       },
       prompt,
-      { saved: step.prompt, pick: step.command }
+      { saved: step.prompt, pick: step.command },
+      undefined,
+      visit.files
     )
   }
 
@@ -1666,7 +1795,8 @@ export class WorkflowRunner {
     step: AgentStep | ForEachStep,
     src: CtxSource,
     inputs: Delivery[],
-    input: string
+    input: string,
+    workflowId: string | null
   ): Promise<StepTest> {
     let item: TemplateCtx['item']
     if (step.kind === 'foreach') {
@@ -1682,7 +1812,9 @@ export class WorkflowRunner {
     return this.agentSteps.test(
       name,
       step,
-      modelPrompt(step.prompt, { ...ctx, ...(item ? { item } : {}) }, handles, { appendInputs: !item }).text
+      modelPrompt(step.prompt, { ...ctx, ...(item ? { item } : {}) }, handles, { appendInputs: !item }).text,
+      workflowFilesKey(workflowId ?? 'draft'),
+      step.files
     )
   }
 
@@ -1775,19 +1907,39 @@ export class WorkflowRunner {
     )
   }
 
+  /** The images a tool-less step is shown; its other files only pass through. `staged`: an unsaved draft's uploads count too. */
+  private async stepImages(key: string, all: Attachment[], staged = false): Promise<{ images: ImageBlock[] } | { error: string }> {
+    const files = all.filter(readsStepImage)
+    if (files.length > INLINE_IMAGES_MAX) return { error: `This step takes at most ${INLINE_IMAGES_MAX} images` }
+    const images: ImageBlock[] = []
+    for (const file of files) {
+      const path = (await this.d.files?.chatFile(key, file.id)) ?? (staged ? await this.d.files?.stagedFile(file.id) : null)
+      const blocks = path ? await imageBlocks(refsOf([file], () => path)) : []
+      if (!blocks.length) return { error: fileGoneText(file.name) }
+      images.push(...blocks)
+    }
+    return { images }
+  }
+
   private call(runId: string, workflowId: string, visitId: string, step: ModelStep, prompt: string, system: string | undefined): void {
     const live = this.live.get(runId)
     if (!live || this.stopped) return
     const ac = new AbortController()
     live.aborts.set(visitId, ac)
-    const pending =
-      step.kind === 'llm'
+    const pending = (async (): Promise<BareResult> => {
+      const run = await this.d.store.getRun(runId)
+      const read = await this.stepImages(runFilesKey(runId), run?.visits.find((v) => v.id === visitId)?.files ?? [])
+      if ('error' in read) return { ok: false, limit: null, error: read.error }
+      const { images } = read
+      if (ac.signal.aborted || this.stopped || this.live.get(runId) !== live) return { ok: false, limit: null, error: 'Stopped' }
+      return step.kind === 'llm'
         ? this.d.bare.llm(
             {
               source: 'open', // Workflow material, not a stored chat transcript.
               model: step.model,
               ...(step.effort ? { effort: step.effort } : {}),
               ...(system !== undefined ? { system } : {}),
+              ...(images.length ? { images } : {}),
               prompt
             },
             ac.signal
@@ -1796,10 +1948,12 @@ export class WorkflowRunner {
             {
               source: 'open', // Workflow material, not a stored chat transcript.
               model: step.model,
+              ...(images.length ? { images } : {}),
               prompt
             },
             ac.signal
           )
+    })()
     void pending
       .catch((): BareResult => ({ ok: false, limit: null, error: CALL_FAILED }))
       .then((res) => this.serialize(runId, () => this.called(runId, workflowId, visitId, step, res)))

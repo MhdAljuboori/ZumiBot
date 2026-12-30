@@ -1,3 +1,4 @@
+import type { AutoArchiveDays } from '@zumibot/shared/autoArchive'
 import type { TurnEta } from '@zumibot/shared/turnEta'
 import type { SideQuestion } from '@zumibot/shared/btw'
 import type { ChatConflictMap } from '@zumibot/shared/conflicts'
@@ -235,6 +236,10 @@ export function createApi(
       getUiPrefs: () => call('app:getUiPrefs'),
       setUiPrefs: (patch) => call('app:setUiPrefs', patch),
       onUiPrefsChanged: (cb) => rpc.on('app:uiPrefs', cb),
+      getAutoArchive: () => call('app:getAutoArchive'),
+      setAutoArchive: (days) => call('app:setAutoArchive', days),
+      countAutoArchive: (days) => call('app:countAutoArchive', days),
+      onAutoArchiveChanged: (cb) => rpc.on('app:autoArchive', (p: { days: AutoArchiveDays }) => cb(p.days)),
       getKeepWarm: () => call('app:getKeepWarm'),
       setKeepWarm: (v) => call('app:setKeepWarm', v),
       setTimeZone: (tz) => call('app:setTimeZone', tz),
@@ -293,7 +298,7 @@ export function createApi(
       version: (id, versionId) => call('workflows:version', id, versionId),
       duplicate: (id) => call('workflows:duplicate', id),
       setEnabled: (id, on) => call('workflows:setEnabled', id, on),
-      run: (id, input) => call('workflows:run', id, input),
+      run: (id, input, fileIds) => call('workflows:run', id, input, fileIds),
       stop: (runId) => call('workflows:stop', runId),
       continueCap: (runId) => call('workflows:continueCap', runId),
       retry: (runId, visitId, itemId) => call('workflows:retry', runId, visitId, ...(itemId === undefined ? [] : [itemId])),
@@ -305,7 +310,7 @@ export function createApi(
       newSecret: (id) => call('workflows:newSecret', id),
       approvals: () => call('workflows:approvals'),
       checkMail: (trigger) => call('workflows:checkMail', trigger),
-      runFromChat: (chatId, text, workflowId) => call('workflows:runFromChat', chatId, text, workflowId ?? null),
+      runFromChat: (chatId, text, workflowId, fileIds) => call('workflows:runFromChat', chatId, text, workflowId ?? null, fileIds),
       onChanged: (cb) => rpc.on('workflows:changed', (s: WorkflowsSnapshot) => cb(s))
     },
     inbox: {
@@ -479,6 +484,14 @@ export function createApi(
       cancel: (chatId) => call('teleport:cancel', chatId),
       unlock: (chatId) => call('teleport:unlock', chatId),
       onProgress: (cb) => rpc.on('teleport:progress', (e: import('@zumibot/shared/teleport').TeleportProgress) => cb(e))
+    },
+    glance: {
+      get: () => call('glance:get'),
+      tokens: () => call('glance:tokens'),
+      createToken: (name) => call('glance:createToken', name),
+      removeToken: (id) => call('glance:removeToken', id),
+      onChanged: (cb) => rpc.on('glance:changed', (s: import('@zumibot/shared/glance').GlanceSnapshot) => cb(s)),
+      onTokens: (cb) => rpc.on('glance:tokens', (v: import('@zumibot/shared/glance').GlanceTokensView) => cb(v))
     },
     webPick: {
       list: () => call('webpick:list'),
@@ -695,7 +708,7 @@ export function createApi(
     notify: {
       status: (deviceId) => call('notify:status', deviceId),
       enable: (deviceId, o) => call('notify:enable', deviceId, o),
-      refresh: (deviceId, subscription) => call('notify:refresh', deviceId, subscription),
+      refresh: (deviceId, subscription, badge) => call('notify:refresh', deviceId, subscription, badge === true),
       disable: (deviceId) => call('notify:disable', deviceId),
       remove: (deviceId) => call('notify:remove', deviceId),
       setPrefs: (deviceId, t) => call('notify:setPrefs', deviceId, t),

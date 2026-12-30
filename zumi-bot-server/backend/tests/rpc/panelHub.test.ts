@@ -26,7 +26,17 @@ describe('what a paired browser may call', () => {
     const areas = new Set(Object.keys(panelHandlers(deps(every))).map((k) => k.split(':')[0]))
     expect([...areas].sort()).toEqual(['agents', 'app', 'approvals', 'attachments', 'chats', 'media', 'sidebar', 'tab', 'webpick'])
     const has = panelHandlers(deps(every))
-    for (const m of ['chats:remove', 'chats:setMembers', 'agents:read', 'agents:save', 'app:setClaudePath', 'webpick:pair', 'webpick:list'])
+    for (const m of [
+      'chats:remove',
+      'chats:setMembers',
+      'agents:read',
+      'agents:save',
+      'app:setClaudePath',
+      'webpick:pair',
+      'webpick:list',
+      'app:setAutoArchive',
+      'app:countAutoArchive'
+    ])
       expect(has[m], m).toBeUndefined()
     // Of the server's settings it may write only the look-and-feel switches (snow, undo send, time left).
     expect(Object.keys(has).filter((m) => m.startsWith('app:set') || m.startsWith('approvals:remove'))).toEqual(['app:setUiPrefs'])

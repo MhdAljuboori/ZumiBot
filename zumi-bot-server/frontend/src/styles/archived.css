@@ -61,6 +61,10 @@
 .archived-when {
   font-size: 11.5px;
 }
+/* The whole line: its days are at the end. */
+.agent-desc.archived-auto {
+  white-space: normal;
+}
 /* A row's box sits over its icon: hovering the row shows it, and once one is ticked every row shows its box. On a touch
    screen the box is there unseen, so a tap on the icon ticks and a tap on the rest of the row opens. */
 .archived-check {

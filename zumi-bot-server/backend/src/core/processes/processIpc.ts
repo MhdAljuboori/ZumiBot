@@ -84,7 +84,7 @@ export async function serveProcessIpc(options: { service: ProcessIpcService; soc
         })
       }
       case 'offer_preview':
-        return service.agentOfferPreview(owner.chatId, call.processId)
+        return service.agentOfferPreview(owner.chatId, agent, call.processId)
       case 'list':
         return service.agentList(owner.chatId)
       case 'logs':

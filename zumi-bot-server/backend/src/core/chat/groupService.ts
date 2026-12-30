@@ -820,7 +820,7 @@ export class GroupService {
           ...(emulated
             ? {
                 systemPrompt: [
-                  meta.workflow ? workflowSystem(meta.workflow.name) : '',
+                  meta.workflow ? workflowSystem(meta.workflow.name, engine !== 'ag-ui' && engine !== 'local') : '',
                   buildBriefing(member, memberInfo(available, agents), meta.cwd, g.role, g.handoff)
                 ]
                   .filter(Boolean)
@@ -1170,7 +1170,7 @@ export class GroupService {
           },
           // A workflow room's paragraph leads the briefing, joined as app.ts's side base joins them (same cache prefix).
           systemPrompt: [
-            meta.workflow ? workflowSystem(meta.workflow.name) : '',
+            meta.workflow ? workflowSystem(meta.workflow.name, engine !== 'ag-ui' && engine !== 'local') : '',
             buildBriefing(m, memberInfo(available, agents), meta.cwd, g.role, g.handoff)
           ]
             .filter(Boolean)

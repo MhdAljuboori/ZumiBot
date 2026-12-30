@@ -284,3 +284,11 @@ describe('routineGroupChats', () => {
     expect(routineGroupChats([room('r1'), room('c1', 'council')], 'c1').map((c) => c.id)).toEqual(['r1', 'c1'])
   })
 })
+
+it('files block a quiet check in a chat, never a new chat with the flag left on', () => {
+  const files = [{ id: 'f', name: 'a.txt', mime: '', size: 1, kind: 'file' as const }]
+  const d = { ...emptyDraft('UTC'), name: 'n', prompt: 'p', agent: 'a', quiet: true, files }
+  expect(draftErrors({ ...d, chatChoice: 'c1' }, false)).toContain("A quiet check can't take files.")
+  expect(draftErrors(d, false)).toEqual([])
+  expect(draftToInput(d).files).toEqual(files)
+})

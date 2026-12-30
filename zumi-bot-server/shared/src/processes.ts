@@ -129,7 +129,7 @@ export const sameNameRunning = (name: string, id: string): string =>
   `A process named ${name} is already running (${id}). Stop it or pick another name.`
 
 /** Every tool name of the zumibot_processes server. */
-export const PROCESS_TOOLS = ['start', 'list', 'logs', 'wait', 'stop'].map((t) => `mcp__zumibot_processes__${t}`)
+export const PROCESS_TOOLS = ['start', 'list', 'logs', 'wait', 'stop', 'offer_preview'].map((t) => `mcp__zumibot_processes__${t}`)
 
 /** An agent's `tools:` list needs the process tools by name (with --agent a list limits the agent to it); no list means every tool. */
 export function withProcessTools(tools: string[] | null): string[] | null {

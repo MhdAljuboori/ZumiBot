@@ -12,6 +12,7 @@ import type { SidebarLayout } from '@zumibot/shared/sidebarLayout'
 import { capEngines, type CapEngines } from '../../core/caps/capEngines'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { ARCHIVE_RUNNING, archivePatch } from '@zumibot/shared/archive'
+import { autoArchivePatch } from '@zumibot/shared/autoArchive'
 import type { ChatMeta, ChatWorktree } from '@zumibot/shared/types'
 import type { SentCommand } from '@zumibot/shared/commands'
 import { AttemptSets } from '../../core/attempts/attemptSets'
@@ -19,7 +20,7 @@ import { CommentAsks } from '../../core/todos/commentAsks'
 import type { RouteInput } from '../../core/todos/commentRouting'
 import { NOT_A_REPO, TaskCards, type SubmitVia } from '../../core/todos/taskCards'
 import { isDir } from '../args'
-import type { HandlerDeps } from './deps'
+import type { ArchiveChat, AutoArchive, HandlerDeps } from './deps'
 
 export type HandlerContextDeps = Pick<
   HandlerDeps,
@@ -41,6 +42,10 @@ export type HandlerContextDeps = Pick<
   | 'terminals'
   | 'boardWork'
   | 'commands'
+  | 'embedQueue'
+  | 'github'
+  | 'conflictRadar'
+  | 'archiver'
 >
 
 // Routines and workflows both make webhook secrets and refuse a version that is gone.
@@ -61,7 +66,7 @@ export interface HandlerContext {
   /** The worktree a new chat or room gets, or null. */
   isolate(dir: string, slugBase: string): Promise<{ cwd: string; worktree: ChatWorktree } | null>
   releaseInBackground(meta: ChatMeta, deleted: boolean): void
-  endProcesses(id: string): Promise<void>
+  archiveChat: ArchiveChat
   /** The board's work services: built once here, since Night Shift (through `boardWork`) and the handlers share them. */
   taskCards: TaskCards
   commentAsks: CommentAsks
@@ -203,18 +208,33 @@ export function createHandlerContext(d: HandlerContextDeps): HandlerContext {
     }
   }
 
-  /** Archiving a chat as the sidebar's Archive does: refused while it runs, pushed, its processes ended, its worktree released after. */
-  const archiveChat = async (id: string): Promise<ChatMeta> => {
+  /**
+   * Archives a chat, the one path for the sidebar, the attempts not kept and auto-archive: refused while it runs, pushed, its
+   * processes ended, its worktree released after. `auto` (the sweep) judges the chat as it is at the write, and gets null when
+   * the chat may stay or is gone.
+   */
+  const archiveChat = (async (id: string, auto?: AutoArchive): Promise<ChatMeta | null> => {
+    // Checked in the store's queued step, so a turn starting meanwhile can't slip in between the check and the write.
     const meta = await chats.patchInPlace(id, (cur) => {
+      if (auto) return !cur.inFlight && auto.allow(cur) ? autoArchivePatch(cur, Date.now(), auto.days) : null
       if (cur.inFlight) throw new Error(ARCHIVE_RUNNING)
       return archivePatch(cur, true, Date.now())
     })
-    if (!meta) throw new Error(`Chat not found: ${id}`)
+    if (!meta) {
+      if (auto) return null
+      throw new Error(`Chat not found: ${id}`)
+    }
     d.push({ chatId: id, kind: 'meta', meta })
+    // An archived website chat is not woken by a message that was still waiting: it stays a line in the chat.
+    await d.embedQueue.dropQueued(id, true)
     await endProcesses(id)
     if (meta.worktree) releaseInBackground(meta, false)
+    // Nothing of it is polled any more.
+    d.github?.watcher.stop(id)
+    d.conflictRadar?.chatChanged(id)
     return meta
-  }
+  }) as ArchiveChat
+  d.archiver?.(archiveChat)
 
   // Several agents trying one card at once, each in its own worktree from one base commit.
   const attemptSets = new AttemptSets({
@@ -241,5 +261,5 @@ export function createHandlerContext(d: HandlerContextDeps): HandlerContext {
   })
   d.boardWork?.({ taskCards, attemptSets })
 
-  return { caps, refuseWithout, told, capEngineCheck, isolate, releaseInBackground, endProcesses, taskCards, commentAsks, attemptSets }
+  return { caps, refuseWithout, told, capEngineCheck, isolate, releaseInBackground, archiveChat, taskCards, commentAsks, attemptSets }
 }

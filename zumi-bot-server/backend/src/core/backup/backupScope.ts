@@ -41,6 +41,7 @@ const KEPT_HERE = new Set([
   'channel-tokens.json',
   'peers.json',
   'web-pick.json',
+  'glance-tokens.json',
   'voice.json',
   'jev.json',
   'local.json',

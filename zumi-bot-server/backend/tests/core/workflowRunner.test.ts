@@ -1,3 +1,8 @@
+import * as attachmentContent from '../../src/core/attachments/content'
+import { HAND_OVER_RULE } from '../../src/core/workflows/workflowPrompt'
+import { randomUUID } from 'node:crypto'
+import { AttachmentStore } from '../../src/core/attachments/attachmentStore'
+import { runFilesKey, workflowFilesKey, fileGoneText } from '@zumibot/shared/automationFiles'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -2411,7 +2416,7 @@ describe('chat step', () => {
     const v = only(r, 'c')
     const sent = { workflowId: 'w1', runId: id, stepId: 'c', name: 'Release flow', step: 'Chat' }
     expect(v).toMatchObject({ status: 'done', output: 'reply', port: 'out', chatId: chat.id })
-    expect(sends).toEqual([{ chatId: chat.id, text: 'Check it', messageId: v.messageId, from: 'routine', sent }])
+    expect(sends).toEqual([{ chatId: chat.id, text: `Check it\n\n${HAND_OVER_RULE}`, messageId: v.messageId, from: 'routine', sent }])
     expect((await chats.loadItems(chat.id)).find((i) => i.type === 'user')).toMatchObject({ workflowSent: sent })
     expect(only(r, 'b').input).toBe('reply')
     expect(r.status).toBe('done')
@@ -2442,8 +2447,8 @@ describe('chat step', () => {
     const chat = await made()
     const { id } = await runner.run(flow([K('c', chat.id, 'Do {{input}}')], [e('t', 'c')]), 'manual', { input: 'go' })
     await ended(id)
-    expect(sends[0]!.text).toBe(`Do <input from="Start">\ngo\n</input>\n\n${MATERIAL_RULE}`)
-    expect(sends[0]!.text.endsWith(MATERIAL_RULE)).toBe(true)
+    expect(sends[0]!.text).toBe(`Do <input from="Start">\ngo\n</input>\n\n${MATERIAL_RULE}\n\n${HAND_OVER_RULE}`)
+    expect(sends[0]!.text.endsWith(HAND_OVER_RULE)).toBe(true)
   })
 
   it("sends a remote agent the blocks alone: none of ZumiBot's own text goes to its host (Rulings 13)", async () => {
@@ -3648,7 +3653,9 @@ describe('step commands', () => {
     expect(calls.map((c) => c.saved)).toEqual(['/check {{input}}', '/check {{input}}'])
     expect(sends.map((s) => s.command?.name)).toEqual(['check', 'check'])
     // The material rule follows the blocks, so the name still leads a chat step's message.
-    expect(sends.find((s) => s.chatId === chat.id)!.text).toBe(`/check <input from="Start">\ngo\n</input>\n\n${MATERIAL_RULE}`)
+    expect(sends.find((s) => s.chatId === chat.id)!.text).toBe(
+      `/check <input from="Start">\ngo\n</input>\n\n${MATERIAL_RULE}\n\n${HAND_OVER_RULE}`
+    )
   })
 
   it('sends each For each item with the command', async () => {
@@ -4391,5 +4398,444 @@ describe('Browser step', () => {
     expect(calls).toEqual([])
     expect(kinds('failed')).toEqual([])
     fresh.stop()
+  })
+})
+
+describe('user workflow files', () => {
+  it('snapshots step and input files and passes them through LLM visits', async () => {
+    const files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+    const a = await files.stageBytes('brief.txt', Buffer.from('brief'))
+    const b = await files.stageBytes('input.txt', Buffer.from('input'))
+    if (!a.ok || !b.ok) throw new Error('stage failed')
+    await files.commit(workflowFilesKey('w1'), [a.attachment.id])
+    runner = makeRunner({ files })
+    const first = { ...L('a', 'Summarize'), files: [a.attachment] } as Step
+    const w = flow([first, L('b', 'Polish')], [e('t', 'a'), e('a', 'b')])
+    const summary = await runner.run(w, 'manual', { fileIds: [b.attachment.id] })
+    await ended(summary.id)
+    const r = await getRun(summary.id)
+    expect(r.files).toEqual([b.attachment])
+    expect(only(r, 'a').files).toEqual([a.attachment, b.attachment])
+    expect(only(r, 'b').files).toEqual([a.attachment, b.attachment])
+    await files.removeChat(workflowFilesKey('w1'))
+    expect(await files.record(runFilesKey(r.id), a.attachment.id)).toEqual(a.attachment)
+  })
+  it('refuses missing step files manually and from chat, and records other starts failed', async () => {
+    const files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+    runner = makeRunner({ files })
+    const a = { id: 'gone', name: 'brief.txt', mime: 'text/plain', size: 4, kind: 'file' as const }
+    const w = flow([{ ...L('a', 'Read'), files: [a] } as Step], [e('t', 'a')])
+    for (const via of ['manual', 'chat'] as const) await expect(runner.run(w, via)).rejects.toThrow(fileGoneText(a.name))
+    const scheduled = await runner.run(w, 'schedule')
+    expect(scheduled).toMatchObject({ status: 'failed', error: fileGoneText(a.name) })
+    expect(llmPrompts).toEqual([])
+  })
+  it('leaves run input staged when problems refuse it', async () => {
+    const files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+    const a = await files.stageBytes('brief.txt', Buffer.from('brief'))
+    if (!a.ok) throw new Error('stage failed')
+    runner = makeRunner({ files })
+    await expect(runner.run(flow([L('a', '')], [e('t', 'a')]), 'manual', { fileIds: [a.attachment.id] })).rejects.toThrow()
+    expect(await files.stagedFile(a.attachment.id)).not.toBeNull()
+  })
+})
+
+it('stages run copies for agent steps and preserves draft uploads after Run step', async () => {
+  const files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+  const a = await files.stageBytes('brief.txt', Buffer.from('brief'))
+  if (!a.ok) throw new Error('stage failed')
+  const step: Step = { ...base('a', 'A'), kind: 'agent', agent: 'alpha', cwd: '/tmp', prompt: 'Read', files: [a.attachment] }
+  const submit = vi.fn<WorkflowRunnerDeps['tasks']['submit']>().mockResolvedValue('duplicate')
+  runner = makeRunner({ files, tasks: { submit, drop: async () => true } })
+  await runner.testStep({ ...flow([step], [e('t', 'a')]), id: null }, 'a', '')
+  expect(submit).toHaveBeenCalledOnce()
+  const testIds = submit.mock.calls[0] as unknown as [string, string, string[]]
+  expect(testIds[2]).toHaveLength(1)
+  expect(testIds[2][0]).not.toBe(a.attachment.id)
+  expect(await files.stagedFile(a.attachment.id)).not.toBeNull()
+  await files.commit(workflowFilesKey('w1'), [a.attachment.id])
+  submit.mockClear()
+  const summary = await runner.run(flow([step], [e('t', 'a')]), 'manual')
+  await waitFor(() => submit.mock.calls.length === 1)
+  const ids = (submit.mock.calls[0] as unknown as [string, string, string[]])[2]
+  expect(ids).toHaveLength(1)
+  expect(await files.stagedFile(ids[0]!)).not.toBeNull()
+  expect((await getRun(summary.id)).visits.at(-1)?.files).toEqual([a.attachment])
+})
+
+it('cleans up the run folder if addRun fails after input files were committed', async () => {
+  const files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+  const a = await files.stageBytes('brief.txt', Buffer.from('brief'))
+  if (!a.ok) throw new Error('stage failed')
+  runner = makeRunner({ files })
+  vi.spyOn(store, 'addRun').mockRejectedValueOnce(new Error('write failed'))
+  await expect(runner.run(flow([L('a', 'Read')], [e('t', 'a')]), 'manual', { fileIds: [a.attachment.id] })).rejects.toThrow('write failed')
+  expect((await files.keys()).filter((key) => key.startsWith('run-'))).toEqual([])
+})
+
+it('retries with stored visit files after the live definition and its files change', async () => {
+  const files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+  const a = await files.stageBytes('original.txt', Buffer.from('original'))
+  if (!a.ok) throw new Error('stage failed')
+  await files.commit(workflowFilesKey('w1'), [a.attachment.id])
+  runner = makeRunner({ files })
+  const step = { ...L('a', '#FLAKY'), files: [a.attachment] } as Step
+  const w = flow([step], [e('t', 'a')])
+  const summary = await runner.run(w, 'manual')
+  await ended(summary.id)
+  const failed = only(await getRun(summary.id), 'a')
+  await store.put({ ...w, steps: [T(), L('a', 'Changed')] })
+  await files.removeChat(workflowFilesKey('w1'))
+  await runner.retry(summary.id, failed.id)
+  await ended(summary.id)
+  const r = await getRun(summary.id)
+  expect(r.status).toBe('done')
+  expect(r.visits.filter((v) => v.stepId === 'a').map((v) => v.files)).toEqual([[a.attachment], [a.attachment]])
+  expect(await files.record(runFilesKey(r.id), a.attachment.id)).toEqual(a.attachment)
+})
+
+it('an error after the run is stored leaves its files for Retry', async () => {
+  const files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+  const a = await files.stageBytes('brief.txt', Buffer.from('brief'))
+  if (!a.ok) throw new Error('stage failed')
+  runner = makeRunner({ files })
+  vi.spyOn(store, 'updateRun').mockRejectedValueOnce(new Error('disk full'))
+  await expect(runner.run(flow([L('a', 'Read')], [e('t', 'a')]), 'manual', { fileIds: [a.attachment.id] })).rejects.toThrow('disk full')
+  const [stored] = (await store.runs()).w1!
+  expect(await files.record(runFilesKey(stored!.id), a.attachment.id)).not.toBeNull()
+})
+
+it('says plainly that a run upload is gone', async () => {
+  runner = makeRunner({ files: new AttachmentStore(join(dir, 'attachments'), randomUUID) })
+  await expect(runner.run(flow([L('a', 'Read')], [e('t', 'a')]), 'manual', { fileIds: ['some-id'] })).rejects.toThrow(
+    'An attached file is gone. Attach it again.'
+  )
+})
+
+describe('handed workflow files', () => {
+  it('snapshots a followed agent file and delivers it through an approval-free pass-through', async () => {
+    const files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+    runner = makeRunner({ files })
+    await fs.writeFile(join(dir, 'final.txt'), 'first')
+    turns.push({ hold: true, tail: () => [said('finished')] })
+    const step = { ...base('a', 'Writer'), kind: 'agent', agent: 'alpha', prompt: 'Write', cwd: dir } as Step
+    const { id } = await runner.run(flow([step, L('b', 'Use the file')], [e('t', 'a'), e('a', 'b')]), 'manual')
+    await waitFor(() => sends.length === 1 && held.has(sends[0].chatId))
+    const chatId = sends[0].chatId
+    expect(await runner.handOverFiles(chatId, 'alpha', ['final.txt'], [])).toContain('Files handed on')
+    const old = only(await getRun(id), 'a').handed![0]
+    await fs.writeFile(join(dir, 'final.txt'), 'replacement')
+    expect(await runner.handOverFiles(chatId, 'alpha', ['final.txt', 'final.txt'], [])).toContain('Files handed on')
+    expect(only(await getRun(id), 'a').handed).toHaveLength(1)
+    expect(await files.record(runFilesKey(id), old.id)).toBeNull()
+    await fs.writeFile(join(dir, 'final.txt'), 'later')
+    const before = only(await getRun(id), 'a').handed!
+    expect(await fs.readFile(files.pathOf(runFilesKey(id), before[0]), 'utf8')).toBe('replacement')
+    await held.get(chatId)!()
+    await ended(id)
+    expect(only(await getRun(id), 'b').files).toEqual(before)
+    expect(await runner.handOverFiles(chatId, 'alpha', ['final.txt'], [])).toContain('Nothing to hand')
+  })
+})
+
+describe('files between steps', () => {
+  const A = (id: string, prompt = 'Work', extra: Partial<Extract<Step, { kind: 'agent' }>> = {}): Step => ({
+    ...base(id, id.toUpperCase()),
+    kind: 'agent',
+    agent: 'alpha',
+    prompt,
+    cwd: dir,
+    ...extra
+  })
+  let files: AttachmentStore
+  let staged: string[][]
+  beforeEach(() => {
+    files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+    staged = []
+    const self: WorkflowRunner = makeRunner({
+      files,
+      tasks: {
+        submit: (chatId, text, ids, _reply, messageId, command, _todo, from, sent) => {
+          staged.push(ids)
+          return playTurn(() => self, chatId, text, messageId!, from, sent, command)
+        },
+        drop: async () => true
+      }
+    })
+    runner = self
+  })
+  // Plays one held turn: hands over `names` in it, then ends it.
+  const handing = async (nth: number, names: string[], agentName = 'alpha'): Promise<string> => {
+    await waitFor(() => sends.length > nth && held.has(sends[nth]!.chatId), `turn ${nth}`)
+    const chatId = sends[nth]!.chatId
+    for (const n of names) await fs.writeFile(join(dir, n), `body of ${n}`)
+    const text = names.length ? await runner.handOverFiles(chatId, agentName, names, []) : ''
+    await held.get(chatId)!()
+    return text
+  }
+  const names = (v: Visit): string[] | undefined => v.files?.map((f) => f.name)
+  const hold = (n = 1) => {
+    for (let i = 0; i < n; i++) turns.push({ hold: true, tail: () => [said('done')] })
+  }
+
+  it('an approval between two agents passes the files on, and the second agent is sent a copy', async () => {
+    hold()
+    const { id } = await runner.run(flow([A('a'), P('p', 'OK?'), A('b')], [e('t', 'a'), e('a', 'p'), e('p', 'b', 'approved')]), 'manual')
+    await handing(0, ['one.txt', 'two.txt'])
+    await waitFor(async () => (await getRun(id)).status === 'waiting')
+    await runner.approve(id, only(await getRun(id), 'p').id, { ok: true })
+    await ended(id)
+    expect(names(only(await getRun(id), 'b'))).toEqual(['one.txt', 'two.txt'])
+    expect(staged[1]).toHaveLength(2)
+  })
+
+  it('a join unites both arrows, keeps two files of one name, and counts a shared one once', async () => {
+    hold(2)
+    const up = await files.stageBytes('brief.txt', Buffer.from('b'))
+    if (!up.ok) throw new Error('stage')
+    const { id } = await runner.run(
+      flow(
+        [A('a'), L('x', 'Pass'), L('y', 'Pass'), A('b'), L('z', 'End')],
+        [e('t', 'x'), e('t', 'y'), e('x', 'z'), e('y', 'z'), e('t', 'a'), e('t', 'b'), e('a', 'z'), e('b', 'z')]
+      ),
+      'manual',
+      { fileIds: [up.attachment.id] }
+    )
+    await handing(0, ['same.txt'])
+    await handing(1, ['same.txt'])
+    await ended(id)
+    expect(names(only(await getRun(id), 'z'))!.sort()).toEqual(['brief.txt', 'same.txt', 'same.txt'])
+  })
+
+  it('a prompt that names a step further back gets its files, and so does a condition question', async () => {
+    hold(2)
+    const { id } = await runner.run(
+      flow(
+        [A('a'), A('m'), L('l', 'Look at {{steps.a.files}}'), C('c', 'Is {{steps.a.files}} fine?')],
+        [e('t', 'a'), e('a', 'm'), e('m', 'l'), e('m', 'c')]
+      ),
+      'manual'
+    )
+    await handing(0, ['far.txt'])
+    await handing(1, [])
+    await ended(id)
+    const r = await getRun(id)
+    expect(names(only(r, 'l'))).toEqual(['far.txt'])
+    expect(names(only(r, 'c'))).toEqual(['far.txt'])
+    expect(llmPrompts[0]!.prompt).toContain('far.txt')
+  })
+
+  it("a failed agent's error path carries what it handed over", async () => {
+    turns.push({ hold: true, tail: () => [failure('crashed')] })
+    const { id } = await runner.run(
+      flow([A('a', 'Work', { onFailure: 'branch' }), L('f', 'Handle')], [e('t', 'a'), e('a', 'f', 'error')]),
+      'manual'
+    )
+    await handing(0, ['partial.txt'])
+    await ended(id)
+    expect(names(only(await getRun(id), 'f'))).toEqual(['partial.txt'])
+  })
+
+  it('a retried step gets the same incoming files and starts with nothing handed over', async () => {
+    hold()
+    turns.push({ hold: true, tail: () => [failure('crashed')] })
+    const { id } = await runner.run(flow([A('a'), A('b')], [e('t', 'a'), e('a', 'b')]), 'manual')
+    await handing(0, ['in.txt'])
+    await handing(1, ['half.txt'])
+    await ended(id)
+    await runner.retry(id, only(await getRun(id), 'b').id)
+    await ended(id)
+    const again = visitsOf(await getRun(id), 'b')[1]!
+    expect(names(again)).toEqual(['in.txt'])
+    expect(again.handed).toBeUndefined()
+    expect(staged[2]).toHaveLength(1)
+  })
+
+  it('For each gives every item the files, and its items’ files add up', async () => {
+    hold(2)
+    const up = await files.stageBytes('brief.txt', Buffer.from('b'))
+    if (!up.ok) throw new Error('stage')
+    const fe = { ...base('fe', 'FE'), kind: 'foreach', agent: 'alpha', prompt: 'Do {{item}}', cwd: dir } as Step
+    const { id } = await runner.run(flow([fe, L('z', 'End')], [e('t', 'fe'), e('fe', 'z')]), 'manual', {
+      input: 'x\ny',
+      fileIds: [up.attachment.id]
+    })
+    await handing(0, ['x.txt'])
+    await handing(1, ['y.txt'])
+    await ended(id)
+    expect(staged.map((s) => s.length)).toEqual([1, 1])
+    expect(names(only(await getRun(id), 'z'))).toEqual(['x.txt', 'y.txt'])
+  })
+
+  it('a sub-workflow gets the files and hands its last step’s files back', async () => {
+    const child = flow([A('ca')], [e('t', 'ca')], { id: 'child', name: 'Child' })
+    await store.put(child)
+    hold(2)
+    const sub = { ...base('s', 'Sub'), kind: 'workflow', workflow: 'child', input: '{{input}}' } as Step
+    const { id } = await runner.run(flow([A('a'), sub, L('z', 'End')], [e('t', 'a'), e('a', 's'), e('s', 'z')]), 'manual')
+    await handing(0, ['down.txt'])
+    await handing(1, ['up.txt'])
+    await ended(id)
+    const [childRun] = (await store.runs()).child!
+    expect(childRun!.files?.map((f) => f.name)).toEqual(['down.txt'])
+    const z = only(await getRun(id), 'z')
+    expect(names(z)).toEqual(['up.txt'])
+    expect(await files.record(runFilesKey(id), z.files![0]!.id)).not.toBeNull()
+  })
+
+  it('room members add up, ten each', async () => {
+    hold()
+    const room = { ...base('r', 'Room'), kind: 'room', room: 'room-1', prompt: 'Plan' } as Step
+    await chats.createGroup(['alpha', 'beta'], dir, '')
+    const w = flow([room, L('z', 'End')], [e('t', 'r'), e('r', 'z')])
+    const template = (await chats.list()).find((c) => c.group)!
+    ;(room as Extract<Step, { kind: 'room' }>).room = template.id
+    agentList = [agent, { ...agent, name: 'beta' }]
+    const { id } = await runner.run(w, 'manual')
+    await waitFor(() => sends.length === 1 && held.has(sends[0]!.chatId))
+    const chatId = sends[0]!.chatId
+    await chats.update(chatId, { cwd: dir })
+    const many = Array.from({ length: 10 }, (_, i) => `a${i}.txt`)
+    for (const n of [...many, 'b.txt']) await fs.writeFile(join(dir, n), n)
+    await runner.handOverFiles(chatId, 'alpha', many, [])
+    await expect(runner.handOverFiles(chatId, 'alpha', ['b.txt'], [])).rejects.toThrow('At most 10 files')
+    await runner.handOverFiles(chatId, 'beta', ['b.txt'], [])
+    await held.get(chatId)!()
+    await ended(id)
+    const r = await getRun(id)
+    expect(only(r, 'r').handed!.map((h) => h.by)).toEqual([...many.map(() => 'alpha'), 'beta'])
+    expect(only(r, 'z').files).toHaveLength(11)
+  })
+
+  it('refuses outside a step and after the turn, and one bad path copies nothing', async () => {
+    const plain = await chats.create('alpha', dir)
+    expect(await runner.handOverFiles(plain.id, 'alpha', ['x'], [])).toContain('Nothing to hand files to')
+    hold()
+    const { id } = await runner.run(flow([A('a')], [e('t', 'a')]), 'manual')
+    await waitFor(() => sends.length === 1 && held.has(sends[0]!.chatId))
+    const chatId = sends[0]!.chatId
+    await fs.writeFile(join(dir, 'good.txt'), 'good')
+    await expect(runner.handOverFiles(chatId, 'alpha', ['good.txt', 'missing.txt'], [])).rejects.toThrow('missing.txt')
+    expect(await files.keys()).not.toContain(runFilesKey(id))
+    await held.get(chatId)!()
+    await ended(id)
+    expect(await runner.handOverFiles(chatId, 'alpha', ['good.txt'], [])).toContain('Nothing to hand files to')
+    expect(only(await getRun(id), 'a').handed).toBeUndefined()
+  })
+
+  it('a call racing the end of its turn is kept whole or refused whole', async () => {
+    hold()
+    const { id } = await runner.run(flow([A('a'), L('z', 'End')], [e('t', 'a'), e('a', 'z')]), 'manual')
+    await waitFor(() => sends.length === 1 && held.has(sends[0]!.chatId))
+    const chatId = sends[0]!.chatId
+    await fs.writeFile(join(dir, 'race.txt'), 'race')
+    const call = runner.handOverFiles(chatId, 'alpha', ['race.txt'], []).catch((err: Error) => err.message)
+    await held.get(chatId)!()
+    const text = await call
+    await ended(id)
+    const kept = text.startsWith('Files handed on')
+    expect(names(only(await getRun(id), 'z'))).toEqual(kept ? ['race.txt'] : undefined)
+    const left = (await files.keys()).includes(runFilesKey(id)) ? await fs.readdir(join(dir, 'attachments', runFilesKey(id))) : []
+    expect(left).toHaveLength(kept ? 1 : 0)
+  })
+})
+
+describe('bare step images', () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
+  it.each(['llm', 'condition'] as const)('%s reads stored images and passes PDFs through', async (kind) => {
+    const files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+    const image = await files.stageBytes('pic.png', png)
+    const pdf = await files.stageBytes('doc.pdf', Buffer.from('%PDF'))
+    if (!image.ok || !pdf.ok) throw new Error('stage failed')
+    const call = vi.fn(async (): Promise<BareResult> => ({ ok: true, text: 'ok', answer: 'yes', cost: null, id: null }))
+    runner = makeRunner({ files, bare: { llm: call, condition: call, stopAll: vi.fn() } })
+    const step = kind === 'llm' ? L('a', 'Look') : C('a', 'Look?')
+    const { id } = await runner.run(
+      flow([step, L('b', 'Next')], [e('t', 'a'), e('a', 'b', kind === 'condition' ? 'yes' : 'out')]),
+      'manual',
+      { fileIds: [image.attachment.id, pdf.attachment.id] }
+    )
+    await ended(id)
+    expect(call.mock.calls[0]).toBeDefined()
+    const args = (call.mock.calls as unknown as [{ images: unknown[] }][])[0]![0]
+    expect(args.images).toEqual([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') } }])
+    expect(only(await getRun(id), 'b').files).toEqual([image.attachment, pdf.attachment])
+  })
+
+  it.each(['llm', 'condition'] as const)('Run step of %s sends the image a draft staged but has not saved', async (kind) => {
+    const files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+    const image = await files.stageBytes('pic.png', png)
+    if (!image.ok) throw new Error('stage failed')
+    const call = vi.fn(async (_o: unknown): Promise<BareResult> => ({ ok: true, text: 'ok', answer: 'yes', cost: null, id: null }))
+    runner = makeRunner({ files, bare: { llm: call, condition: call, stopAll: vi.fn() } })
+    const step = { ...(kind === 'llm' ? L('a', 'Look') : C('a', 'Look?')), files: [image.attachment] } as Step
+    await runner.testStep(flow([step], [e('t', 'a')]), 'a', '')
+    expect(call.mock.calls[0]![0]).toMatchObject({ images: [{ source: { media_type: 'image/png' } }] })
+    await files.discard(image.attachment.id)
+    expect(await runner.testStep(flow([step], [e('t', 'a')]), 'a', '')).toEqual({ error: fileGoneText('pic.png') })
+  })
+
+  it('fails eleven images before a model call', async () => {
+    const files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+    const ids = []
+    for (let i = 0; i < 11; i++) {
+      const a = await files.stageBytes('pic.png', png)
+      if (!a.ok) throw new Error('stage failed')
+      ids.push(a.attachment)
+    }
+    await files.commit(workflowFilesKey('w1'), [ids[0]!.id])
+    const call = vi.fn(llm)
+    runner = makeRunner({ files, bare: { llm: call, condition: vi.fn(condition), stopAll: vi.fn() } })
+    const { id } = await runner.run(flow([{ ...L('a', 'Look'), files: [ids[0]!] } as Step], [e('t', 'a')]), 'manual', {
+      fileIds: ids.slice(1).map((a) => a.id)
+    })
+    await ended(id)
+    expect(only(await getRun(id), 'a')).toMatchObject({ status: 'failed', error: 'This step takes at most 10 images' })
+    expect(call).not.toHaveBeenCalled()
+  })
+  it.each(['missing', 'throws', 'stop'] as const)('settles an image read that %s without calling a model', async (mode) => {
+    const files = new AttachmentStore(join(dir, 'attachments'), randomUUID)
+    const a = await files.stageBytes('pic.png', png)
+    if (!a.ok) throw new Error('stage failed')
+    let reading!: () => void
+    const started = new Promise<void>((resolve) => {
+      reading = resolve
+    })
+    let release!: () => void
+    const wait = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const read = vi.spyOn(attachmentContent, 'imageBlocks').mockImplementation(async () => {
+      reading()
+      await wait
+      if (mode === 'throws') throw new Error('secret path')
+      return mode === 'stop' ? [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: '' } }] : []
+    })
+    try {
+      const call = vi.fn(llm)
+      runner = makeRunner({ files, bare: { llm: call, condition: vi.fn(condition), stopAll: vi.fn() } })
+      const { id } = await runner.run(
+        flow([{ ...L('a', 'Look'), onFailure: 'branch' } as Step, L('rescue', 'Rescue')], [e('t', 'a'), e('a', 'rescue', 'error')]),
+        'manual',
+        {
+          fileIds: [a.attachment.id]
+        }
+      )
+      await started
+      if (mode === 'stop') await runner.stopRun(id)
+      release()
+      await ended(id)
+      const visit = only(await getRun(id), 'a')
+      expect(visit).toMatchObject(
+        mode === 'stop'
+          ? { status: 'stopped' }
+          : { status: 'failed', error: mode === 'missing' ? fileGoneText(a.attachment.name) : 'The model call failed', port: 'error' }
+      )
+      // A rescue may call the model, but the failed visit must never do so.
+      expect(call.mock.calls.every(([o]) => o.prompt === 'Rescue')).toBe(true)
+    } finally {
+      release()
+      read.mockRestore()
+    }
   })
 })

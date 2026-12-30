@@ -20,7 +20,7 @@ import { RunResults } from '../core/processes/runResults'
 import { CheckLoop } from '../core/checks/checkLoop'
 import type { GoalLoop } from '../core/goals/goalLoop'
 import { goalReopenNote } from '@zumibot/shared/reachGoal'
-import type { ChatPush } from '@zumibot/shared/types'
+import type { ChatItem, ChatPush } from '@zumibot/shared/types'
 import type { SearchIndex } from '../core/search/searchIndex'
 import type { TerminalService } from '../core/terminals/terminalService'
 import type { ChatStore } from '../core/store/chatStore'
@@ -50,7 +50,7 @@ export interface ProcessesNeeds {
   checkEnded?(chatId: string, how: 'passed' | 'gaveUp' | 'stopped' | 'notRun', rerun: boolean): void
   // Late: built after the process service. No wake or run result can come before the server listens (no process runs yet).
   tasks: () => Pick<TaskQueue, 'submit'>
-  chatService: () => Pick<ChatService, 'isRunning'>
+  chatService: () => Pick<ChatService, 'isRunning' | 'addToTurn'>
   spendCaps: () => Pick<SpendCaps, 'gate'>
 }
 
@@ -151,14 +151,10 @@ export async function wireProcesses(ctx: Pick<WiringContext, 'dataDir' | 'broadc
         ? ctx.broadcast({ event: 'processes:changed', payload: { chatId: e.chatId, running: e.running } })
         : ctx.broadcast({ event: 'processes:output', payload: { chatId: e.chatId, id: e.id, to: e.to } })
     },
-    offerPreview: async (chatId, processId, previewId) => {
-      const items = await chats.appendItem(chatId, {
-        type: 'previewOffer',
-        id: `preview-offer-${randomUUID()}`,
-        ts: Date.now(),
-        processId,
-        previewId
-      })
+    offerPreview: async (chatId, agent, processId, previewId) => {
+      const card: ChatItem = { type: 'previewOffer', id: `preview-offer-${randomUUID()}`, ts: Date.now(), processId, previewId }
+      if (await needs.chatService().addToTurn(chatId, agent, card)) return
+      const items = await chats.appendItem(chatId, card)
       needs.push({ chatId, kind: 'items', items, clearStreaming: false })
     },
     previews: (id) => needs.previews?.()?.list(id) ?? [],

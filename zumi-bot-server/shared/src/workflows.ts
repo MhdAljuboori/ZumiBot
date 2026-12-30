@@ -1,3 +1,4 @@
+import type { Attachment } from './types'
 import type { BrowserAction } from './browserRecording'
 import type { CommandPick } from './commands'
 import type { ConditionCheck, Schedule, WebhookCall } from './routines'
@@ -77,6 +78,7 @@ export type Step =
   | (StepBase &
       Fails & {
         kind: 'agent'
+        files?: Attachment[]
         agent: string
         prompt: string
         cwd: string
@@ -92,6 +94,7 @@ export type Step =
   | (StepBase &
       Fails & {
         kind: 'room'
+        files?: Attachment[]
         room: string
         prompt: string
         rules?: StepRule[]
@@ -106,6 +109,7 @@ export type Step =
   | (StepBase &
       Fails & {
         kind: 'foreach'
+        files?: Attachment[]
         agent: string
         prompt: string
         cwd: string
@@ -113,8 +117,8 @@ export type Step =
         concurrency?: 2 | 3
         command?: CommandPick
       })
-  | (StepBase & Fails & { kind: 'llm'; prompt: string; system?: string; model: ModelAlias; effort?: Effort })
-  | (StepBase & Fails & { kind: 'condition'; question: string; model: ModelAlias })
+  | (StepBase & Fails & { kind: 'llm'; files?: Attachment[]; prompt: string; system?: string; model: ModelAlias; effort?: Effort })
+  | (StepBase & Fails & { kind: 'condition'; files?: Attachment[]; question: string; model: ModelAlias })
   | (StepBase & { kind: 'approval'; question: string; editable: boolean })
   | (StepBase & { kind: 'wait'; minutes: number })
   | (StepBase & { kind: 'notify'; title: string; body?: string })
@@ -136,7 +140,7 @@ export type Step =
   | (StepBase & Fails & { kind: 'workflow'; workflow: string; input: string })
   // chat: an existing chat or room's id; the prompt is posted there as the user's own message. session 'fresh': start its agents
   // over, seeded from the recent messages (a routine's sessionPolicy).
-  | (StepBase & Fails & { kind: 'chat'; chat: string; prompt: string; session?: 'fresh'; command?: CommandPick })
+  | (StepBase & Fails & { kind: 'chat'; files?: Attachment[]; chat: string; prompt: string; session?: 'fresh'; command?: CommandPick })
   // browser: replays a recorded demo in that agent's ZumiBot browser. actions hold vault item ids, never values. waitSeconds: how long
   // each action waits for its element; absent = BROWSER_WAIT_DEFAULT.
   | (StepBase & Fails & { kind: 'browser'; agent: string; actions: BrowserAction[]; waitSeconds?: number })
@@ -224,7 +228,13 @@ export type WorkflowInput = Pick<Workflow, 'name' | 'enabled' | 'timeZone' | 'tr
 }
 
 /** One output on its way to a step: which edge carried it and from which step. */
+export interface HandedFile extends Attachment {
+  path: string
+  by: string
+}
+
 export interface Delivery {
+  files?: Attachment[]
   edgeId: string
   from: string
   text: string
@@ -233,6 +243,7 @@ export interface Delivery {
 export type ItemStatus = 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'stopped'
 /** One list item of a For each visit; `id` names its slot, so a late answer for a replaced run finds nothing. */
 export interface ItemRun {
+  handed?: HandedFile[]
   id: string
   n: number
   text: string
@@ -254,6 +265,8 @@ export interface ItemRun {
 }
 
 export interface Visit {
+  handed?: HandedFile[]
+  files?: Attachment[]
   id: string
   stepId: string
   n: number // nth visit of that step in this run
@@ -301,6 +314,7 @@ export interface RunParent {
   depth: number
 }
 export interface WorkflowRun {
+  files?: Attachment[]
   id: string
   workflowId: string
   via: 'manual' | 'schedule' | 'webhook' | 'workflow' | 'event' | 'chat'
@@ -502,3 +516,5 @@ export function summaryOf(r: WorkflowRun): WorkflowRunSummary {
     ...(progress.length ? { progress } : {})
   }
 }
+
+export const FILE_KINDS: readonly StepKind[] = ['agent', 'room', 'chat', 'foreach', 'llm', 'condition']

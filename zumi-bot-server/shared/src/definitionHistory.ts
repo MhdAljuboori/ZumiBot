@@ -14,7 +14,17 @@ export type WorkflowDef = Pick<
 >
 export type RoutineDef = Pick<
   Routine,
-  'name' | 'timeZone' | 'trigger' | 'target' | 'prompt' | 'command' | 'limitPolicy' | 'missedPolicy' | 'sessionPolicy' | 'spendCap'
+  | 'name'
+  | 'timeZone'
+  | 'trigger'
+  | 'target'
+  | 'prompt'
+  | 'command'
+  | 'limitPolicy'
+  | 'missedPolicy'
+  | 'sessionPolicy'
+  | 'spendCap'
+  | 'files'
 >
 
 /** restoredFrom: the restored version's savedAt, for a save of a restored version. */
@@ -84,7 +94,8 @@ export function routineDef(r: Pick<Routine, keyof RoutineDef>): RoutineDef {
     limitPolicy: limitPolicyOf(r),
     missedPolicy: missedPolicyOf(r),
     sessionPolicy: sessionPolicyOf(r),
-    ...(r.spendCap !== undefined ? { spendCap: r.spendCap } : {})
+    ...(r.spendCap !== undefined ? { spendCap: r.spendCap } : {}),
+    ...(r.files?.length ? { files: r.files } : {})
   }
 }
 
@@ -145,6 +156,7 @@ export function routineChanges(prev: RoutineDef | null, next: RoutineDef): strin
   if (prev.name !== next.name) out.push('Renamed')
   if (!sameDef(prev.trigger, next.trigger)) out.push('Trigger changed')
   if (prev.timeZone !== next.timeZone) out.push('Time zone changed')
+  if (!sameDef(prev.files ?? [], next.files ?? [])) out.push('Files changed')
   if (!sameDef(prev.target, next.target)) out.push('Target changed')
   if (prev.prompt !== next.prompt || !sameDef(prev.command, next.command)) out.push('Prompt changed')
   if (

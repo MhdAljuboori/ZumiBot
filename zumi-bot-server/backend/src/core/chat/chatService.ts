@@ -989,7 +989,7 @@ async function finishStep(errors: unknown[], fn: () => Promise<unknown> | void):
 
 export class ChatService {
   private running = new Map<string, Running>()
-  private liveTurns = new Set<{ spec: TurnSpec; ref: ItemsRef }>()
+  private liveTurns = new Set<{ chatId: string; spec: TurnSpec; ref: ItemsRef; add(item: ChatItem): Promise<void> }>()
   private sideBases = new Map<string, SideBase>()
   // "Allow for this chat" memory: in memory only, per allow scope (a chat id, or `${chatId}:${agent}`).
   private allowed = new Map<string, Set<string>>()
@@ -1002,6 +1002,8 @@ export class ChatService {
   private pendingWatch = new Map<string, (n: number) => void>()
   // Cards waiting on a peer server's agent that this chat asked (chat id, then one key per call): the user answers them over there.
   private remotePending = new Map<string, Map<string, number>>()
+  // Those of them (`chat/key`) answered on the other server: never this user's own waiting items.
+  private elsewherePending = new Set<string>()
   // Writers waiting for a chat's run to end (claimWhenFree): woken when it leaves `running`, so nothing polls.
   private freeWaiters = new Map<string, Set<() => void>>()
   // Chats whose pause flag this server set: only there does a blocked call count toward the cap, so a tool error that
@@ -1715,6 +1717,17 @@ export class ChatService {
     }
   }
 
+  /**
+   * Adds an item to the agent's running turn in this chat. False when it has none: the caller stores the item itself. A
+   * running turn saves its own item list, so an item written only to the store would be lost at its next save.
+   */
+  async addToTurn(chatId: string, agent: string, item: ChatItem): Promise<boolean> {
+    const live = [...this.liveTurns].find((t) => t.chatId === chatId && t.spec.agentName === agent)
+    if (!live) return false
+    await live.add(item)
+    return true
+  }
+
   isRunning(chatId: string): boolean {
     return this.running.has(chatId)
   }
@@ -1841,11 +1854,25 @@ export class ChatService {
     return count
   }
 
+  /** Own cards only: ask-parent rollups would count a child's card twice. */
+  waitingCards(): number {
+    let n = 0
+    for (const r of this.running.values()) n += pendingOf(r)
+    for (const [chatId, keys] of this.remotePending)
+      for (const [key, count] of keys) {
+        if (!this.elsewherePending.has(`${chatId}/${key}`)) n += count
+      }
+    return n
+  }
+
   /**
    * What a peer's agent asked from this chat is waiting on, by call key; 0 forgets the key. Pushed up the ask chain like a local
    * card. `agent`: the asker, for the notification (the running slot's author is null in a single chat).
    */
-  setRemotePending(chatId: string, key: string, n: number, agent?: string): void {
+  setRemotePending(chatId: string, key: string, n: number, agent?: string, elsewhere?: true): void {
+    const mark = `${chatId}/${key}`
+    if (elsewhere && n > 0) this.elsewherePending.add(mark)
+    else this.elsewherePending.delete(mark)
     const keys = this.remotePending.get(chatId) ?? new Map<string, number>()
     if ((keys.get(key) ?? 0) === n) return
     if (n > 0) keys.set(key, n)
@@ -2884,10 +2911,14 @@ export class ChatService {
         ...(user.guest ? { guest: true as const } : {}),
         ...(meta.asked ? { asked: true as const } : {}),
         // The prompt follows the chat's origin, kept or not, so its prefix never changes; only the silent end drops with keep.
-        ...(meta.workflow ? { systemPrompt: workflowSystem(meta.workflow.name) } : {}),
+        ...(meta.workflow
+          ? { systemPrompt: workflowSystem(meta.workflow.name, !['ag-ui', 'local'].includes(await this.chatEngineOf(meta))) }
+          : {}),
         ...(meta.workflow && !meta.workflow.keep ? { workflow: true as const } : {}),
         // A step test's chat: the same paragraph, but no run reports for it, so its turn end stays a normal one.
-        ...(!meta.workflow && meta.workflowTest !== undefined ? { systemPrompt: workflowSystem(meta.workflowTest) } : {}),
+        ...(!meta.workflow && meta.workflowTest !== undefined
+          ? { systemPrompt: workflowSystem(meta.workflowTest, !['ag-ui', 'local'].includes(await this.chatEngineOf(meta))) }
+          : {}),
         ...(meta.movedNote
           ? { movedNote: meta.movedNote, clearMovedNote: () => this.d.store.patchInPlace(chatId, () => ({ movedNote: undefined })) }
           : {}),
@@ -5579,7 +5610,16 @@ export class ChatService {
     // The name the CLI is spawned with: a rename mid-turn must not change what end() reports.
     const spawnedName = spec.agentName
     let memoryBegun = false
-    const live = { spec, ref }
+    const live = {
+      chatId,
+      spec,
+      ref,
+      add: async (item: ChatItem) => {
+        add(item)
+        saveAndPush(false)
+        await pending
+      }
+    }
     this.liveTurns.add(live)
     r.slots.add(slot)
     let memoryNote = ''

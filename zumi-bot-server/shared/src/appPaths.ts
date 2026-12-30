@@ -99,6 +99,10 @@ export function voiceFromPath(pathname: string, search: string): { start: boolea
   return { start: new URLSearchParams(search).get('start') === '1' }
 }
 
+/** The Glance page (`/glance`): exact, so any other path is null. */
+export const GLANCE = '/glance'
+export const isGlancePath = (pathname: string): boolean => pathname === GLANCE
+
 export const LOGIN = '/login'
 // Web Share Target endpoint; distinct from /share/, which the server reserves for public chat-share links.
 export const SHARE_TARGET_PATH = '/share-target'
