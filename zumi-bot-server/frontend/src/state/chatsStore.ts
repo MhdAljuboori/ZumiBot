@@ -17,7 +17,7 @@ import {
 import { emptyDraftFiles, type DraftFiles } from './draftFiles'
 import { loadFailed, loadStarted, onItemsPush, onLoaded, unsynced, type ItemSync } from './itemSync'
 import { emptyNewChatDraft, renameDraftAgent, type NewChatDraft } from './newChat'
-import { retried, type PendingSend, type UserItem } from './pendingSends'
+import { retried, type PendingSend, type TaskSend, type UserItem } from './pendingSends'
 import { createGate } from './resync'
 import { undoneText } from './undoSend'
 import { clearNotice, setNotice, type SendNotice } from './sendNotices'
@@ -428,7 +428,8 @@ export function applyForkDraft(state: ChatsState, chatId: string, text: string, 
 }
 
 export interface BeginSendInput {
-  asTask: boolean
+  /** Set when the message joins the queue: its row shows at once in the Tasks tray. */
+  task?: TaskSend
   text: string
   item: UserItem
   fromComposer: boolean
@@ -446,9 +447,10 @@ export function applyClearComposer(state: ChatsState, chatId: string, clearPicks
 }
 
 export function applyBeginSend(state: ChatsState, chatId: string, input: BeginSendInput): ChatsState {
-  let next = applyUpdatePending(state, chatId, (list) =>
-    input.asTask ? retried(list, input.text) : [...retried(list, input.text), { item: input.item, error: null }]
-  )
+  let next = applyUpdatePending(state, chatId, (list) => [
+    ...retried(list, input.text),
+    { item: input.item, error: null, ...(input.task ? { task: input.task } : {}) }
+  ])
   next = applyDismissSendError(next, chatId)
   next = applyDismissSendNotice(next, chatId)
   // ChatService.send settles only when the turn ends, so clear the draft now and restore it on rejection.

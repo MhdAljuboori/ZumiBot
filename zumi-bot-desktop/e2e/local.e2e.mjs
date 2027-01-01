@@ -602,6 +602,14 @@ try {
     `reopened ${JSON.stringify(reopened)}, closed maximized at ${JSON.stringify(maximized.bounds)}`
   )
   ok('a second launch shows the hidden main window maximized, at its size')
+  // The Chrome extension's update notice, as the OS delivers its link.
+  await app.evaluate(({ app: a }) => a.emit('second-instance', {}, [process.execPath, 'zumibot://settings/chrome'], process.cwd()))
+  await waitUntil(
+    () => app.evaluate(({ webContents }) => webContents.getAllWebContents().some((w) => w.getURL().endsWith('/settings/chrome'))),
+    10_000,
+    'the Chrome settings page'
+  )
+  ok('the Chrome extension link opens its Settings page in the app')
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
       .find((w) => !/^https?:\/\/[^/]+\/island$/.test(w.webContents.getURL()))

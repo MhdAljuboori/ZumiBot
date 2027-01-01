@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PANEL_PAGE, panelMessage, type ShellMessage } from '@zumibot/shared/webPanel'
 import { parseWebPickCode } from '@zumibot/shared/webPick'
 import { WebPickCallError, openPanel, pairWith, unpair, type WebPickServer, tabFile } from '../net/webPick'
-import { armFor, browserName, clickPicks, newerShell, serverPattern, type DraftPick, type PagePick } from '../state/webPick'
+import { armFor, browserName, clickPicks, newerShell, serverPattern, updateLink, type DraftPick, type PagePick } from '../state/webPick'
 import { shoot } from './capture'
 import { SelectWatch } from './selectWatch'
 import { TabRun } from './tabRun'
@@ -79,7 +79,7 @@ function Pair({ onPaired }: { onPaired: (s: WebPickServer) => void }) {
 type Frame = 'asking' | 'open' | WebPickCallError
 
 /** The extension does not update by itself. "Not now" holds for that one build. */
-function UpdateNote({ build, origin }: { build: string; origin: string }) {
+function UpdateNote({ build, link }: { build: string; link: string }) {
   // Hidden until storage has answered, so a refused build does not flash.
   const [skipped, setSkipped] = useState<unknown>(build)
   useEffect(() => {
@@ -95,7 +95,8 @@ function UpdateNote({ build, origin }: { build: string; origin: string }) {
       <p>
         A newer version of this extension is ready. Download it into the same folder, then press reload in <code>chrome://extensions</code>.
       </p>
-      <a className="wp-link" href={`${origin}/settings/chrome`} target="_blank" rel="noreferrer" data-testid="wp-update-get">
+      {/* A new tab for the app link too: Chrome does not ask to open an app from the side panel's own frame. */}
+      <a className="wp-link" href={link} target="_blank" rel="noreferrer" data-testid="wp-update-get">
         Get it in Settings
       </a>
       <button
@@ -117,7 +118,7 @@ function UpdateNote({ build, origin }: { build: string; origin: string }) {
 function Shell({ server, onGone }: { server: WebPickServer; onGone: (why: string | null) => void }) {
   const [frame, setFrame] = useState<Frame>('asking')
   const [tries, setTries] = useState(0)
-  const [update, setUpdate] = useState<string | null>(null)
+  const [update, setUpdate] = useState<{ build: string; link: string } | null>(null)
   const box = useRef<HTMLIFrameElement>(null)
   const windowId = useRef(-1)
   const picking = useRef<number | null>(null)
@@ -195,8 +196,9 @@ function Shell({ server, onGone }: { server: WebPickServer; onGone: (why: string
 
   // Every sign-in of the frame asks, so a server that updated under an open panel is noticed when it is back.
   const open = useCallback(async (): Promise<string> => {
-    const { code, build } = await openPanel(server)
-    setUpdate(newerShell(chrome.runtime.getManifest().version_name, build))
+    const { code, build, inApp } = await openPanel(server)
+    const newer = newerShell(chrome.runtime.getManifest().version_name, build)
+    setUpdate(newer === null ? null : { build: newer, link: updateLink(server.origin, inApp) })
     return code
   }, [server])
 
@@ -231,6 +233,7 @@ function Shell({ server, onGone }: { server: WebPickServer; onGone: (why: string
         void offerHere()
       } else if (m?.type === 'pick') void pickHere()
       else if (m?.type === 'cancel') cancel()
+      else if (m?.type === 'accent') void chrome.storage.local.set({ accent: m.accent })
       else if (m?.type === 'tab-begin') tabs.begin(m.key, m.agent)
       else if (m?.type === 'tab-access') tabs.access(m.origin)
       else if (m?.type === 'tab-open') tabs.open(m.key, m.id, m.url, m.agent, windowId.current)
@@ -321,7 +324,7 @@ function Shell({ server, onGone }: { server: WebPickServer; onGone: (why: string
           )}
         </div>
       )}
-      {update && <UpdateNote build={update} origin={server.origin} />}
+      {update && <UpdateNote {...update} />}
       <footer className="wp-foot">
         <span title={server.origin} data-native-title>
           Paired with ZumiBot
@@ -342,6 +345,7 @@ export function Panel() {
   }, [])
   const gone = useCallback((reason: string | null): void => {
     void chrome.storage.local.remove('server')
+    void chrome.storage.local.remove('accent')
     // The reach to that server goes with the pairing, and so do the sites agents were let open.
     void chrome.permissions.getAll().then(({ origins = [] }) => {
       for (const o of origins) chrome.permissions.remove({ origins: [o] }).catch(() => undefined)

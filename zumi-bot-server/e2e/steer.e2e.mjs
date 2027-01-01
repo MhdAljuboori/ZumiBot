@@ -4,7 +4,8 @@
 // While a reply runs, Enter sends the message into that reply: it waits in the tray ("Waiting for the agent's next step") until
 // the CLI echoes it back (--replay-user-messages), then shows as the user's bubble inside the reply, with no Edit, Resend or
 // Fork. Ctrl+Enter, or holding Send, queues instead: a task row, sent as its own turn once the reply ends. See
-// docs/architecture/mid-turn-messages.md.
+// docs/architecture/mid-turn-messages.md. A queued message's row shows before the server answers; one it refuses stays as a
+// failed row with Retry and ×.
 //
 // Hard rules enforced here:
 //  - nothing in ~/.claude is touched: the harness gives the server a throwaway HOME, agents dir and data dir;
@@ -13,7 +14,7 @@
 // STEER_E2E_SHOTS=<dir> also saves PNGs there; a screenshot that fails never fails the suite.
 //
 // DOM hooks relied on (data-testid): agent-row (+ data-agent-name), new-chat, new-chat-folder, new-chat-choose-folder,
-//   composer-input, send-button, user-message, agent-message, steer-row, task-row, edit-button, resend-button, fork-button.
+//   composer-input, send-button, user-message, agent-message, steer-row, task-row, unsent-row, unsent-retry, unsent-discard, edit-button, resend-button, fork-button.
 
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -28,6 +29,7 @@ const BASIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'backend', 'te
 const SHOTS = process.env.STEER_E2E_SHOTS || null
 const STEER = 'also cover the edge cases'
 const QUEUED = 'then write the summary'
+const LATE = 'and check the links'
 const HELD = 'and update the changelog'
 const REPLY_1 = 'Done, edge cases included.'
 const REPLY_2 = 'Summary written.'
@@ -187,6 +189,48 @@ async function main() {
   await taskRow.waitFor({ timeout: T })
   assert((await page.locator(tid('steer-row')).count()) === 0, 'Ctrl+Enter wrote nothing into the reply')
   ok('Ctrl+Enter queued the message as a task')
+
+  // A slow server: the row is there before the answer. One the server refuses stays, failed, until Retry or ×.
+  let refuse = false
+  const DELAY = 1500
+  await page.routeWebSocket(/\/ws/, (ws) => {
+    const server = ws.connectToServer()
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw))
+      if (m.method !== 'chats:send') return server.send(raw)
+      const no = refuse
+      setTimeout(() => (no ? ws.send(JSON.stringify({ id: m.id, ok: false, error: 'No room left' })) : server.send(raw)), DELAY)
+    })
+  })
+  await page.reload()
+  await taskRow.waitFor({ timeout: T })
+  const unsent = page.locator(tid('unsent-row'))
+  const lateRow = page.locator(tid('task-row')).filter({ hasText: LATE })
+  refuse = true
+  await box.fill(LATE)
+  const sentAt = Date.now()
+  await box.press('Control+Enter')
+  await unsent.waitFor({ timeout: DELAY - 500 })
+  assert((await unsent.getAttribute('data-state')) === 'sending', 'the row shows while the send is on its way')
+  ok(`the row showed ${Date.now() - sentAt} ms after Ctrl+Enter, before the server answered`)
+  await page.locator(`${tid('unsent-row')}[data-state="failed"]`).waitFor({ timeout: T })
+  assert((await unsent.textContent()).includes('No room left'), 'a failed row says why')
+  assert((await box.textContent()).trim() === '', 'the message stays in its row, not in the box too')
+  await shot(page, 'unsent-failed.png')
+  refuse = false
+  await page.locator(tid('unsent-retry')).click()
+  await lateRow.waitFor({ timeout: T })
+  assert((await unsent.count()) === 0, "the server's row takes the place of the sent one")
+  await lateRow.hover()
+  await lateRow.locator(tid('task-drop')).click()
+  await lateRow.waitFor({ state: 'detached', timeout: T })
+  refuse = true
+  await box.fill(LATE)
+  await box.press('Control+Enter')
+  await page.locator(tid('unsent-discard')).click({ timeout: T })
+  await unsent.waitFor({ state: 'detached', timeout: T })
+  refuse = false
+  ok('a refused message stayed as a failed row; Retry queued it, × removed it')
 
   // A long press on Send queues too, and the click that ends the press sends nothing more.
   await box.fill(HELD)

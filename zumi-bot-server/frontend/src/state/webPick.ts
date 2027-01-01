@@ -2,7 +2,7 @@ import type { PickReadLimits } from '@zumibot/shared/pickRead'
 import { PICK_ATTR_MAX, PICK_HTML_DEPTH, PICK_HTML_MAX, PICK_SELECTOR_MAX } from '@zumibot/shared/picks'
 import type { PickBox, PickRect, PickRole } from '@zumibot/shared/picks'
 import { isNewer, parseVersion } from '@zumibot/shared/update'
-import type { WebPickElement } from '@zumibot/shared/webPick'
+import { CHROME_SETTINGS_LINK, CHROME_SETTINGS_PATH, type WebPickElement } from '@zumibot/shared/webPick'
 
 // What the Chrome extension's panel decides, apart from React and the chrome.* APIs (docs/architecture/chrome-extension.md).
 
@@ -33,6 +33,10 @@ export function newerShell(mine: string | undefined, theirs: unknown): string | 
   if (!a || !b || a[2] === b[2] || !parseVersion(b[1]!) || isNewer(a[1]!, b[1]!)) return null
   return b[0]
 }
+
+/** Where the notice's link goes. `inApp` is the server's word that a browser cannot open its Settings. */
+export const updateLink = (origin: string, inApp: unknown): string =>
+  inApp === true ? CHROME_SETTINGS_LINK : origin + CHROME_SETTINGS_PATH
 
 /**
  * Whether a toolbar click starts a pick, or only lets ZumiBot into the tab. It picks when the tab was open to us already, or

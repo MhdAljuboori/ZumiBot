@@ -71,7 +71,7 @@ Both Linux-only areas already say so in their own docs, and the two server-side 
 | The local server is `process.execPath` with `ELECTRON_RUN_AS_NODE=1` and the secret passed through env only | `main/localServer.ts`, `main/index.ts#launchLocal` | Supported on macOS as long as the `runAsNode` fuse stays enabled; this build sets no fuses. Signing caveat in D11 |
 | `app.requestSingleInstanceLock()` and the `second-instance` handler | `main/index.ts:551` | Works on macOS |
 | `window-all-closed` keeps the app alive (tray only; a requested quit ends it) | `main/index.ts` | This is the macOS convention already — but see D7 |
-| `zumibot://` protocol registration for the Sync link | `electron-builder.yml#protocols` | Becomes `CFBundleURLTypes` in the bundle |
+| `zumibot://` protocol registration for the Sync and Chrome settings links (`open-url` on macOS) | `electron-builder.yml#protocols` | Becomes `CFBundleURLTypes` in the bundle |
 | The portal dark-mode probe is already platform-gated | `main/index.ts:502` (`platform === 'linux' ? readPortalPrefersDark() : Promise.resolve(null)`), `main/desktopTheme.ts`, `main/window.ts:172` (`boolean \| null \| undefined`) | On macOS the promise resolves `null` and `nativeTheme` covers it. The one `process.platform` check in the whole shell |
 | The Mutter screen guard | `main/screenGuard.ts` | Pure display-bounds logic; on macOS `hasRealScreen` is simply always true |
 | `shell.openPath` / `showItemInFolder` for attachments | `main/attachmentsOpen.ts` | Cross-platform Electron |

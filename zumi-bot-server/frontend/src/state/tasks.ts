@@ -2,6 +2,7 @@ import type { ChatItem, ChatMeta, QueuedTask } from '@zumibot/shared/types'
 import { withoutBoard } from '@zumibot/shared/whiteboard'
 import { pausedAtEnd } from './groupChat'
 import { isSending, type PendingSend } from './pendingSends'
+import type { SendHow } from './sendKeys'
 
 /** Where the collapsed trays are remembered. */
 export const TRAYS_KEY = 'zumibot.collapsedTrays'
@@ -25,8 +26,18 @@ export const sendsAsTask = (
   isSending(pending) ||
   ((chat.tasks?.length ?? 0) > 0 && !(holdsTasks(chat) || (chat.group !== undefined && pausedAtEnd(items))))
 
+/**
+ * Whether a composer message goes without the Undo send wait: one the user queues behind the running reply. It starts no
+ * turn yet and its row's × takes it back, so a wait would only hide it.
+ */
+export const queuesAtOnce = (how: SendHow | undefined, ...sent: Parameters<typeof sendsAsTask>): boolean =>
+  how === 'queue' && sendsAsTask(...sent)
+
+/** What a row shows of a message: a queued task, or one still on its way to the queue. */
+type RowMessage = Pick<QueuedTask, 'text' | 'attachments'>
+
 /** One line for a task row: its text on a single line, or the first attachment's name when it has no text. */
-export const taskLabel = (task: QueuedTask): string =>
+export const taskLabel = (task: RowMessage): string =>
   withoutBoard(task.text).replace(/\s+/g, ' ').trim() || (task.attachments?.[0]?.name ?? '')
 
 /**
@@ -39,7 +50,7 @@ export const tasksHeld = (chat: Pick<ChatMeta, 'inFlight' | 'group' | 'held' | '
   !chat.inFlight && (holdsTasks(chat) || (chat.group !== undefined && pausedAtEnd(items)))
 
 /** A task's label for a button's accessible name: enough to tell the rows apart, never a whole long message. */
-export function taskName(task: QueuedTask, max = 60): string {
+export function taskName(task: RowMessage, max = 60): string {
   const cps = [...taskLabel(task)]
   return cps.length > max ? `${cps.slice(0, max).join('')}…` : cps.join('')
 }

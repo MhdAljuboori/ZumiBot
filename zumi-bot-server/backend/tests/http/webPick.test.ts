@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatMeta } from '@zumibot/shared/types'
+import type { ChatMeta, ServerMode } from '@zumibot/shared/types'
 import { WEB_PICK_BUILD_FILE, WEB_PICK_CAPS, WEB_PICK_V, type WebPickElement } from '@zumibot/shared/webPick'
 import { createLimiter } from '../../src/auth/rateLimit'
 import { BrowserShots } from '../../src/core/browser/browserShots'
@@ -23,6 +23,12 @@ const chat = (id: string, o: Partial<ChatMeta> = {}): ChatMeta =>
 let root: string, file: string, clock: number, rig: Rig, store: WebPickStore, chats: ChatMeta[]
 let files: TabFiles
 let picks: PickService, recorder: WebPickRecorder, access: PanelAccess, views: number
+
+const start = (mode: ServerMode): Promise<Rig> => {
+  const handler = createWebPickHandler({ store, access, files, limiter: createLimiter({ now: () => clock }), webDir: root, mode })
+  // The gate refuses everyone, so what answers here answers on the token alone.
+  return startRig({ gate: allowGate(false), webPick: handler })
+}
 
 beforeEach(async () => {
   root = await fs.mkdtemp(join(tmpdir(), 'cb-webpick-'))
@@ -58,9 +64,7 @@ beforeEach(async () => {
   })
   access = new PanelAccess(() => clock)
   files = new TabFiles([join(root, 'keys')])
-  const handler = createWebPickHandler({ store, access, files, limiter: createLimiter({ now: () => clock }), webDir: root })
-  // The gate refuses everyone, so what answers here answers on the token alone.
-  rig = await startRig({ gate: allowGate(false), webPick: handler })
+  rig = await start('vps')
 })
 afterEach(async () => {
   vi.restoreAllMocks()
@@ -139,6 +143,13 @@ describe('the extension this server offers', () => {
     expect(await opened(token)).toMatchObject({ v: WEB_PICK_V, build: '0.9.1 (abc)' })
     await fs.writeFile(join(root, WEB_PICK_BUILD_FILE), JSON.stringify({ build: '0.9.2 (def)' }))
     expect(await opened(token)).toMatchObject({ build: '0.9.2 (def)' })
+  })
+  it('says when only the desktop app can show its pages', async () => {
+    const token = await pair()
+    expect(await opened(token)).not.toHaveProperty('inApp')
+    await rig.close()
+    rig = await start('local')
+    expect(await opened(token)).toMatchObject({ inApp: true })
   })
   it('still opens when the build is missing or unreadable', async () => {
     const token = await pair()

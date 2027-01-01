@@ -8,6 +8,7 @@ import {
   draftPick,
   maskUrls,
   newerShell,
+  updateLink,
   sentText,
   serverPattern,
   toElement,
@@ -118,6 +119,15 @@ describe('newerShell', () => {
   })
   it('stays quiet when it does not know its own build', () => {
     expect(newerShell(undefined, '0.9.1 (bbb)')).toBeNull()
+  })
+})
+
+describe('updateLink', () => {
+  it('opens the desktop app when only it can show the server', () => {
+    expect(updateLink('http://127.0.0.1:4318', true)).toBe('zumibot://settings/chrome')
+  })
+  it.each([false, undefined, null, 'yes'])('opens the web page when the server says %j', (inApp) => {
+    expect(updateLink('https://zumi.test', inApp)).toBe('https://zumi.test/settings/chrome')
   })
 })
 

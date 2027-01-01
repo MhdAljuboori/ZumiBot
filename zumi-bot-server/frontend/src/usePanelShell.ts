@@ -9,6 +9,7 @@ import { TOO_MANY_PICKS, localPick, type LocalPick } from './state/draftPicks'
 import { draftPick } from './state/webPick'
 import { noSelection, selectionDone, selectionOffered, selectionShown, type PanelSelection } from './state/webSelection'
 import { noPanelTab, tabOffered, tabSent, tabToSend, type PanelTab } from './state/webTab'
+import { useAppStatus } from './useAppStatus'
 
 export interface PanelShell {
   picking: boolean
@@ -108,6 +109,11 @@ export function usePanelShell(chatId: string | null, onPicked: (chatId: string, 
     tellShell({ type: 'ready' })
     return () => offs.forEach((f) => f())
   }, [changeTab, changeSelection])
+
+  const { accent } = useAppStatus()
+  useEffect(() => {
+    if (accent !== null) tellShell({ type: 'accent', accent })
+  }, [accent])
 
   useEffect(() => {
     if (waiting.length === 0) return

@@ -1,4 +1,5 @@
 import { isTabKey, openTarget, parseTabOffer, parseTabResult, parseTabWire, type TabOffer, type TabResult, type TabWire } from './webTab'
+import { isAccent, type Accent } from './types'
 import { parseSelection, type WebSelection } from './webSelection'
 
 // ZumiBot in Chrome's side panel (docs/architecture/chrome-extension.md): the extension's panel is a shell around `/panel`, a page
@@ -30,6 +31,8 @@ export type PanelMessage =
   /** Sent in the click on Allow, which is what lets the shell ask Chrome for the site. */
   | { type: 'tab-access'; origin: string }
   | { type: 'tab-open'; key: string; id: string; url: string; agent: string }
+  /** The app's color theme, for the toolbar icon. An older extension drops it. */
+  | { type: 'accent'; accent: Accent }
   | { type: 'code' }
   | { type: 'ready' }
   | { type: 'pick' }
@@ -60,6 +63,7 @@ export function panelMessage(v: unknown): PanelMessage | null {
       return exact(['type', 'key', 'agent']) && isTabKey(m.key) && typeof m.agent === 'string' && m.agent.length <= 1024
         ? { type, key: m.key, agent: m.agent }
         : null
+    if (type === 'accent') return exact(['type', 'accent']) && isAccent(m.accent) ? { type, accent: m.accent } : null
     if (type === 'tab-end') return exact(['type', 'key']) && isTabKey(m.key) ? { type, key: m.key } : null
     if (type === 'tab-access')
       return exact(['type', 'origin']) && openTarget(m.origin)?.origin === m.origin ? { type, origin: m.origin as string } : null

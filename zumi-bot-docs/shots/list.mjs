@@ -845,10 +845,9 @@ const commitWork = async (h, wt) => {
   await repoRun(wt, 'commit', '-am', 'Take the discount off the checkout total')
 }
 
-// On the new-chat screen: opens the folder menu and ticks "Isolate in worktree". `keepOpen` leaves the menu showing for a picture.
-const isolateInWorktree = async (h, { keepOpen = false } = {}) => {
+// On the new-chat screen: turns on the Worktree switch beside the folder.
+const isolateInWorktree = async (h) => {
   const box = h.page.locator('[data-testid="new-chat-worktree"]')
-  await h.page.locator('[data-testid="new-chat-folder"]').click()
   await h.page.waitForFunction(() => document.querySelector('[data-testid="new-chat-worktree"]')?.disabled === false, null, {
     timeout: 15000
   })
@@ -858,7 +857,6 @@ const isolateInWorktree = async (h, { keepOpen = false } = {}) => {
     null,
     { timeout: 15000 }
   )
-  if (!keepOpen) await h.page.keyboard.press('Escape')
 }
 
 // A chat on its own worktree: the first reply done. Returns the worktree's folder (a sibling of the repo).
@@ -2153,14 +2151,14 @@ export const SHOTS = [
     }
   },
   {
-    // The new-chat folder menu for a git repository, with "Isolate in worktree" ticked.
+    // The new-chat screen for a git repository, with the Worktree switch on.
     name: 'projects-worktree-toggle',
     clip: paneOnward,
     viewport: { width: 1180, height: 640 },
     go: async (h) => {
       await makeRepo(h)
       await pickAgentAndFolder(h, 'Add a discount helper for the checkout')
-      await isolateInWorktree(h, { keepOpen: true })
+      await isolateInWorktree(h)
     }
   },
   {

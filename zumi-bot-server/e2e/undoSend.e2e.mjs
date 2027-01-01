@@ -8,7 +8,7 @@
 // DOM hooks relied on (data-testid): agent-row, new-chat, new-chat-folder, new-chat-choose-folder, composer-input,
 //   send-button, agent-message, user-message, undo-send, undo-send-btn.
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { start, unexpectedErrors } from './harness.mjs'
@@ -110,7 +110,27 @@ async function main() {
   await idle()
   ok(`the message went after ${(held / 1000).toFixed(1)} s and got its reply`)
 
-  // 4. Off on this device: Send goes at once, no pill
+  // 4. Queued behind a running reply: no wait, its row shows at once and its × takes it back
+  await writeFile(h.script, `#WAIT_FILE ${join(work, '.go')}\n${await readFile(h.script, 'utf8')}`)
+  await input.fill('a long one')
+  await page.locator(tid('send-button')).click()
+  await page.waitForFunction(() => document.querySelector('[data-testid="send-button"]')?.getAttribute('aria-label') === 'Stop', null, {
+    timeout: 30_000
+  })
+  await pill.waitFor({ state: 'detached', timeout: 10_000 })
+  await input.fill('queued at once')
+  await input.press('Control+Enter')
+  const queued = page.locator(tid('task-row')).filter({ hasText: 'queued at once' })
+  await queued.waitFor({ timeout: 2_000 })
+  assert((await pill.count()) === 0, 'a queued message has no Undo wait')
+  await queued.hover()
+  await queued.locator(tid('task-drop')).click()
+  await queued.waitFor({ state: 'detached', timeout: 10_000 })
+  await writeFile(join(work, '.go'), '')
+  await idle()
+  ok('Ctrl+Enter behind a running reply queued at once, with no Undo wait')
+
+  // 5. Off on this device: Send goes at once, no pill
   await page.evaluate(() => localStorage.setItem('zumibot.undoSend', 'off'))
   const count = await users()
   await input.fill('straight away')

@@ -27,7 +27,10 @@ declare namespace chrome {
     setAccessLevel(o: { accessLevel: 'TRUSTED_CONTEXTS' }): Promise<void>
     onChanged: Event<(changes: Record<string, { newValue?: unknown }>) => void>
   }
-  const action: { onClicked: Event<(tab: Tab) => void> }
+  const action: {
+    onClicked: Event<(tab: Tab) => void>
+    setIcon(o: { path: Record<number, string> } | { imageData: Record<number, ImageData> }): Promise<void>
+  }
   const commands: { onCommand: Event<(command: string, tab?: Tab) => void> }
   const dom: { openOrClosedShadowRoot(el: Element): ShadowRoot | null } | undefined
   const permissions: {
@@ -36,7 +39,7 @@ declare namespace chrome {
     contains(o: { origins: string[] }): Promise<boolean>
     remove(o: { origins: string[] }): Promise<boolean>
   }
-  const runtime: { onConnect: Event<(port: Port) => void>; getManifest(): { version_name?: string } }
+  const runtime: { onConnect: Event<(port: Port) => void>; onStartup: Event<() => void>; getManifest(): { version_name?: string } }
   const scripting: {
     executeScript<T, A extends unknown[] = []>(
       o: { target: { tabId: number }; injectImmediately?: boolean } & ({ files: string[] } | { func: (...args: A) => T; args?: A })

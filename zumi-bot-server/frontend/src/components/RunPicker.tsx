@@ -39,6 +39,7 @@ export function RunPicker({
   disabled = false,
   testId,
   label,
+  iconOnly = false,
   onModel,
   onMode,
   onEffort
@@ -50,6 +51,8 @@ export function RunPicker({
   testId: string
   /** The chip's text in place of the summary (the new-chat screen's Settings, before anything is set); the summary becomes its tip. */
   label?: string
+  /** A compact row's chip while it has nothing to say but its own name: the icon alone (the text stays in the DOM, hidden). */
+  iconOnly?: boolean
   onModel: (model: string | null) => void
   onMode: (value: string | null) => void
   onEffort: (value: string | null) => void
@@ -92,7 +95,7 @@ export function RunPicker({
     <>
       <button
         type="button"
-        className={menu ? 'picker set run-picker open' : 'picker set run-picker'}
+        className={['picker', 'set', 'run-picker', iconOnly && 'icon-only', menu && 'open'].filter(Boolean).join(' ')}
         data-testid={testId}
         aria-haspopup="menu"
         aria-expanded={menu !== null}

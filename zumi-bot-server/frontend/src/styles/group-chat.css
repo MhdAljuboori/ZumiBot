@@ -280,8 +280,8 @@
   border-left: 1px solid var(--border);
 }
 
-/* The new-room form's Council switch: a small track in the chip, on when set. */
-.council-switch-track {
+/* A new-chat chip that is a switch (Worktree, Council): a small track in the chip, on when set. */
+.chip-switch-track {
   position: relative;
   flex: none;
   width: 22px;
@@ -290,7 +290,7 @@
   background: var(--bg-selected);
   transition: background 0.15s ease;
 }
-.council-switch-track::after {
+.chip-switch-track::after {
   content: '';
   position: absolute;
   top: 2px;
@@ -303,10 +303,13 @@
     transform 0.15s ease,
     background 0.15s ease;
 }
-.council-switch.set .council-switch-track {
+.chip-switch:disabled {
+  opacity: 0.5;
+}
+.chip-switch.set .chip-switch-track {
   background: var(--accent);
 }
-.council-switch.set .council-switch-track::after {
+.chip-switch.set .chip-switch-track::after {
   background: var(--accent-fg);
   transform: translateX(10px);
 }

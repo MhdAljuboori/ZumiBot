@@ -263,7 +263,7 @@ import { afterInstall } from './state/agentPackImport'
 import { CONTINUE_TEXT, findAgent, memberAgents, workingMembers } from './state/groupChat'
 import { barTitle, pendingElsewhere } from './state/mobileBar'
 import { settingsLabel, shownSection, visibleSections } from './state/settings'
-import { sendsAsTask } from './state/tasks'
+import { queuesAtOnce, sendsAsTask } from './state/tasks'
 import type { SendHow } from './state/sendKeys'
 import { createUndoSends, type HeldMessage } from './state/undoSend'
 import { explainText } from './state/reply'
@@ -1677,8 +1677,8 @@ export default function App() {
     const chat = at.chats.find((c) => c.id === chatId)
     const before = at.chatViews[chatId]?.items ?? []
     const startIndex = before.length
-    // Sent while the chat runs, it waits as a task or goes into the running reply (a steer), which a row shows from the meta
-    // push until its bubble lands: no bubble now, or it shows twice.
+    // Sent while the chat runs, it waits as a task or goes into the running reply (a steer): a row of the Tasks tray shows it
+    // from now, and the server's own row takes its place with the meta push.
     const asTask = chat !== undefined && sendsAsTask(chat, before, unconfirmed(before, at.pendingSends[chatId] ?? []))
     const attachments = files.files.flatMap((f) => (f.status === 'ready' ? [f.attachment] : []))
     // Shown as sent at once, under the id the server stores it with; sending a failed text again replaces the failed copy.
@@ -1703,7 +1703,14 @@ export default function App() {
       ...(replyTo === undefined ? {} : { replyTo })
     }
     let undoPicks = async (): Promise<void> => undefined
-    chatsStore.beginSend(chatId, { asTask, text, item, fromComposer, clearPicks: picks.length > 0, boxCleared })
+    chatsStore.beginSend(chatId, {
+      ...(asTask ? { task: { files, picks, ...(command ? { command } : {}), ...(how ? { how } : {}) } } : {}),
+      text,
+      item,
+      fromComposer,
+      clearPicks: picks.length > 0,
+      boxCleared
+    })
     const ids = attachments.map((a) => a.id)
     const drop = (list: PendingSend[]) => list.filter((p) => p.item.id !== item.id)
     try {
@@ -1739,19 +1746,39 @@ export default function App() {
       // Stored: the message went through and the turn failed after it.
       const stored = where === 'stored'
       if (!stored) void undoPicks()
-      const restore = fromComposer && !stored && shouldRestoreDraft(items, startIndex, text, ds[chatId] ?? '')
+      // A tray row keeps the message itself, with Retry; a bubble's text goes back in the box.
+      const restore = fromComposer && !stored && !asTask && shouldRestoreDraft(items, startIndex, text, ds[chatId] ?? '')
       if (restore) chatsStore.restoreSendDraft(chatId, { text, replyTo, files, picks })
       if (stored) {
         chatsStore.updatePending(chatId, drop)
         failChat(chatId, failureMessage(errorMessage(e), text, false))
-      } else if (asTask) {
-        // No bubble to mark: the error says it, quoting the text when it could not go back in the box.
-        failChat(chatId, failureMessage(`Message failed to send: ${errorMessage(e)}`, text, restore))
       } else {
-        // It never reached the chat: it stays, dimmed, and its warning says why.
+        // It never reached the chat: its bubble or tray row stays, and says why.
         chatsStore.updatePending(chatId, (list) => failSend(list, item.id, errorMessage(e)))
         reportElsewhere(chatId, `Message failed to send: ${errorMessage(e)}`)
       }
+    }
+  }
+
+  const dropUnsent = (chatId: string, id: string): void => chatsStore.updatePending(chatId, (list) => list.filter((p) => p.item.id !== id))
+
+  // A failed tray row's Retry: the same message under a new id. The box is not its source, so what is typed there stays.
+  const retryUnsent = (chatId: string, id: string): void => {
+    const p = chatsStore.getState().pendingSends[chatId]?.find((x) => x.item.id === id)
+    if (!p?.task || p.error === null) return
+    dropUnsent(chatId, id)
+    const { files, picks, command, how } = p.task
+    void sendMessage(chatId, p.item.text, files, p.item.replyTo, true, command, undefined, how, picks, true)
+  }
+
+  // A failed tray row's ×: the message is given up, its staged files with it.
+  const discardUnsent = (chatId: string, id: string): void => {
+    const p = chatsStore.getState().pendingSends[chatId]?.find((x) => x.item.id === id)
+    dropUnsent(chatId, id)
+    for (const f of p?.task?.files.files ?? []) {
+      if (f.status !== 'ready') continue
+      forgetPreview(f.attachment.id)
+      discardFile(f.attachment.id)
     }
   }
 
@@ -1851,7 +1878,12 @@ export default function App() {
       const { draftFiles: currentFiles, draftPicks: currentPicks } = chatsStore.getState()
       const files = currentFiles[chatId] ?? emptyDraftFiles
       const picks = currentPicks[chatId] ?? NO_PICKS
-      if (!loadUiPref('undoSend')) {
+      const at = latest.current
+      const chat = at.chats.find((c) => c.id === chatId)
+      const items = at.chatViews[chatId]?.items ?? []
+      const atOnce = chat !== undefined && queuesAtOnce(how, chat, items, unconfirmed(items, at.pendingSends[chatId] ?? []))
+      if (atOnce) heldSends.flush(chatId) // one still held was sent first
+      if (atOnce || !loadUiPref('undoSend')) {
         await sendMessage(chatId, text, files, replies[chatId], true, pick, messageId, how, picks)
         return
       }
@@ -2056,7 +2088,11 @@ export default function App() {
   // Both resolve false on failure (the chat shows why), so the tray knows the row stays.
   const dropTask = (chatId: string, taskId: string): Promise<boolean> =>
     api.chats.dropTask(chatId, taskId).then(
-      () => true,
+      () => {
+        // A send whose answer was lost left a failed copy under the same id, hidden by this row: it goes too.
+        dropUnsent(chatId, taskId)
+        return true
+      },
       (e: unknown) => {
         failChat(chatId, errorMessage(e))
         return false
@@ -3131,7 +3167,7 @@ export default function App() {
       state: chatViews[id] ?? emptyChatView,
       loadingOlder: loadingOlder[id] ?? false,
       onLoadOlder: (until) => chatsStore.loadOlder(id, until),
-      pending: unqueued(unconfirmed(chatViews[id]?.items ?? [], pendingSends[id] ?? []), chat.tasks),
+      pending: unqueued(unconfirmed(chatViews[id]?.items ?? [], pendingSends[id] ?? []), [...(chat.tasks ?? []), ...(chat.steering ?? [])]),
       draft: drafts[id] ?? '',
       sendError: sendErrors[id] ?? null,
       sendNotice: sendNotices[id] ?? null,
@@ -3201,6 +3237,8 @@ export default function App() {
       ...(popout ? {} : { onOpenReminders: () => openInboxReminders() }),
       watches: { snapshot: routines, workflows, onOpen: openWatchRoutine, onOpenWorkflow: openWatchWorkflow },
       onDropTask: (taskId) => dropTask(id, taskId),
+      onRetryUnsent: (messageId) => retryUnsent(id, messageId),
+      onDiscardUnsent: (messageId) => discardUnsent(id, messageId),
       onSendTask: (taskId) => sendTask(id, taskId),
       onLaterCancel: (laterId) => laterAction(id, api.chats.laterCancel(id, laterId)),
       onLaterNow: (laterId) => laterAction(id, api.chats.laterNow(id, laterId)),

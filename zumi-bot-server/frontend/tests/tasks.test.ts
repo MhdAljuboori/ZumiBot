@@ -2,12 +2,25 @@ import { describe, expect, it } from 'vitest'
 import type { ChatItem, GroupInfo, QueuedTask } from '@zumibot/shared/types'
 import { boardPrompt, emptyBoard } from '@zumibot/shared/whiteboard'
 import type { PendingSend } from '../src/state/pendingSends'
-import { TRAYS_KEY, focusAfterRemoval, sendsAsTask, taskLabel, taskName, tasksHeld } from '../src/state/tasks'
+import { TRAYS_KEY, focusAfterRemoval, queuesAtOnce, sendsAsTask, taskLabel, taskName, tasksHeld } from '../src/state/tasks'
 
 const task = (extra: Partial<QueuedTask> = {}): QueuedTask => ({ id: 't', text: 'x', ts: 1, ...extra })
 const pend = (error: string | null): PendingSend => ({ item: { type: 'user', id: 'p', text: 'hi', ts: 1 }, error })
 const paused: ChatItem[] = [{ type: 'notice', id: 'n', kind: 'paused', text: 'paused', ts: 1 }]
 const group: GroupInfo = { members: [], sessions: {}, seen: {}, role: '', active: [], queue: [] }
+
+describe('queuesAtOnce', () => {
+  it('a message queued behind a running reply skips the Undo send wait', () => {
+    expect(queuesAtOnce('queue', { inFlight: true }, [], [])).toBe(true)
+  })
+  it('a message into the running reply keeps the wait: once read it cannot be taken back', () => {
+    expect(queuesAtOnce('steer', { inFlight: true }, [], [])).toBe(false)
+    expect(queuesAtOnce(undefined, { inFlight: true }, [], [])).toBe(false)
+  })
+  it('on an idle chat Ctrl+Enter just sends, so the wait stays', () => {
+    expect(queuesAtOnce('queue', { inFlight: false }, [], [])).toBe(false)
+  })
+})
 
 describe('sendsAsTask', () => {
   it('is false for an idle chat with no tasks and nothing pending', () => {

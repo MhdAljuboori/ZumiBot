@@ -5,7 +5,8 @@ User page: `zumi-bot-docs/.../chatting/chats-and-composer.mdx` ("Undo send").
 
 **Where it holds.** Only `App.sendFromComposer`'s plain `send` route (single chats, rooms, popout, island popup; all share
 `chatViewProps`). Commands (`/later`, `/btw`, workflows, ...), the new-chat screen's first message, Continue, edits, resends,
-queued tasks and the whiteboard's send go at once. The hold lives in the client only: the server never sees a held message.
+queued tasks and the whiteboard's send go at once. So does Ctrl/Cmd+Enter (or a held Send) while the chat is busy (`queuesAtOnce`,
+`state/tasks.ts`): it only joins the Tasks tray, whose × takes it back; a message still held goes first. The hold lives in the client only: the server never sees a held message.
 
 **Pieces.**
 - `state/undoSend.ts`: `createUndoSends<HeldMessage>(fire, clock)`, one held send per chat (a `useSyncExternalStore` snapshot of

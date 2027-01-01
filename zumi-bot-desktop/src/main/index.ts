@@ -22,6 +22,7 @@ import { cleanAgentList, cleanHotkey, type IslandOpenTarget, type IslandSettings
 import { CHAT_PREFIX } from '@zumibot/shared/appPaths'
 import { safeOpenPath } from '@zumibot/shared/desktop'
 import { cleanChatId, cleanHexColor } from '@zumibot/shared/popout'
+import { CHROME_SETTINGS_PATH } from '@zumibot/shared/webPick'
 import { ALREADY_UPDATING, LOCAL_RESTART_EXIT, LOCAL_UPDATES_ENV, UPDATE_LOG_FILE } from '@zumibot/shared/update'
 import type { DesktopUpdateStatus } from '@zumibot/shared/desktopUpdate'
 import { SPONSOR_URL } from '@zumibot/shared/sponsor'
@@ -94,6 +95,7 @@ import { createRemoveLocal } from './switchServer'
 import { wantsSwitchServer, type FleetShortcut } from './switchTrigger'
 import { createDesktopSync } from './syncDesktop'
 import { wantsSync } from './syncTrigger'
+import { wantsChromeSettings } from './appLink'
 import { trayMenuTemplate } from './tray'
 import { createVoiceHotkey, type VoiceHotkey } from './voiceHotkey'
 import { startWakeListener } from './wakeListener'
@@ -165,6 +167,7 @@ let desktopDark: Promise<boolean | null> = Promise.resolve(null)
 let connecting = 0
 let syncDesktop: ReturnType<typeof createDesktopSync> | null = null
 let pendingSync = wantsSync(process.argv)
+let pendingChromeSettings = wantsChromeSettings(process.argv)
 // The app lives in the tray: closing the main window only hides it, and only a quit (tray, logout, app.quit) ends it.
 let quitRequested = false
 let exiting = false // the app is really quitting (before-quit let it through): the island window may close
@@ -234,6 +237,22 @@ function showPendingSync(): void {
   if (!pendingSync || !shell || !syncDesktop || connecting > 0 || updateHold) return
   pendingSync = false
   syncDesktop.open(true)
+}
+
+/** The Chrome extension's link: only a Local server sends it, since Chrome cannot sign in to one. */
+function showPendingChromeSettings(): void {
+  if (!pendingChromeSettings || !shell) return
+  pendingChromeSettings = false
+  const r = localRec()
+  if (!r) return
+  selectView(r)
+  r.clickRelay.click(null, CHROME_SETTINGS_PATH) // kept until its page listens, so a cold start gets there too
+}
+
+/** Links and switches of a second launch, or a link macOS hands over. */
+function takeLinks(argv: string[]): void {
+  if (wantsSync(argv)) pendingSync = true
+  if (wantsChromeSettings(argv)) pendingChromeSettings = true
 }
 
 // Electron's Notification (not the HTML5 one, whose permission stays refused for the remote page). Each is kept under
@@ -1836,6 +1855,7 @@ async function start(): Promise<void> {
   for (const r of views) void connectView(r)
   if (wantManager) openManager()
   showPendingSync()
+  showPendingChromeSettings()
   if (app.isPackaged) void desktopUpdater.check() // and from then on by its own timer; a dev run never asks
 }
 
@@ -1862,11 +1882,21 @@ if (!app.requestSingleInstanceLock()) {
     if (shell && !shell.win.isDestroyed()) showMain()
   })
   app.on('second-instance', (_e, argv) => {
-    if (wantsSync(argv)) pendingSync = true
+    takeLinks(argv)
     if (!shell || shell.win.isDestroyed()) return
     if (!wantsHidden(argv)) showMain() // a login entry started twice must not pop the window up
     if (wantsSync(argv)) showPendingSync()
+    else if (wantsChromeSettings(argv)) showPendingChromeSettings()
     else if (wantsSwitchServer(argv)) openManager()
+  })
+  // macOS hands a link over here, never in argv; at a cold start before the window exists.
+  app.on('open-url', (e, url) => {
+    e.preventDefault()
+    takeLinks([url])
+    if (!shell || shell.win.isDestroyed()) return
+    showMain()
+    showPendingSync()
+    showPendingChromeSettings()
   })
   app
     .whenReady()

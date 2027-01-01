@@ -10,6 +10,10 @@ export const WEB_PICK_ZIP = '/zumibot-chrome-extension.zip'
 /** Beside the package: which build it holds, as the manifest's `version_name` says it, `0.9.0 (<hash of its files>)`. */
 export const WEB_PICK_BUILD_FILE = 'zumibot-chrome-extension.json'
 
+export const CHROME_SETTINGS_PATH = '/settings/chrome'
+/** Opens that page in the desktop app. Fixed: a link anyone can make must carry nothing. */
+export const CHROME_SETTINGS_LINK = 'zumibot://settings/chrome'
+
 export const WEB_PICK_CAPS = {
   codeMs: 10 * 60_000,
   codes: 3,
@@ -48,6 +52,8 @@ export interface WebPickOpen {
   code: string
   /** The build of the extension this server offers. Missing from an older server. */
   build?: string
+  /** Only the desktop app can show this server's pages: a browser has no way to sign in to a Local one. */
+  inApp?: true
 }
 
 const SECRET_RE = /^[A-Za-z0-9_-]{43}$/

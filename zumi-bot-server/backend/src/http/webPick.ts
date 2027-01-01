@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { WEB_PICK_BUILD_FILE, WEB_PICK_V, checkWebPickPair, type WebPickOpen } from '@zumibot/shared/webPick'
 import { clientIp } from '../auth/guard'
 import type { Limiter } from '../auth/rateLimit'
+import type { ServerMode } from '@zumibot/shared/types'
 import { TAB_FILE_HEADER } from '@zumibot/shared/webTab'
 import type { TabFiles } from '../core/webtab/tabFiles'
 import type { PanelAccess } from '../core/webpick/panelAccess'
@@ -19,6 +20,7 @@ export interface WebPickHandlerDeps {
   /** Its own instance, never the login one. */
   limiter: Limiter
   webDir: string
+  mode: ServerMode
 }
 
 const BEARER = /^Bearer ([A-Za-z0-9_-]{43})$/
@@ -100,7 +102,12 @@ export function createWebPickHandler(d: WebPickHandlerDeps): (req: IncomingMessa
       await d.store.remove(browser.id)
       return reply(res, 200, { v: WEB_PICK_V })
     }
-    const opened: WebPickOpen = { v: WEB_PICK_V, code: d.access.code(browser.id), build: await offeredBuild(d.webDir) }
+    const opened: WebPickOpen = {
+      v: WEB_PICK_V,
+      code: d.access.code(browser.id),
+      build: await offeredBuild(d.webDir),
+      ...(d.mode === 'local' ? { inApp: true } : {})
+    }
     return reply(res, 200, opened)
   }
 }

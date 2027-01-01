@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { QueuedTask } from '@zumibot/shared/types'
 import { withoutBoard } from '@zumibot/shared/whiteboard'
+import type { PendingSend } from '../state/pendingSends'
 import { focusAfterRemoval, taskLabel, taskName } from '../state/tasks'
 import { ReplyIcon } from './MessageIcons'
 import { TrayHead } from './TrayHead'
@@ -15,6 +16,12 @@ interface Props {
   tasks: QueuedTask[]
   /** Messages written into the running reply, not read yet (docs/architecture/mid-turn-messages.md); no buttons: they are sent. */
   steering?: QueuedTask[]
+  /** Messages on their way to the queue, or that never reached it (`error`): shown from the moment they are sent. */
+  unsent?: PendingSend[]
+  /** Sends a failed one again; null while nothing can be sent. */
+  onRetry: ((messageId: string) => void) | null
+  /** Gives a failed one up. */
+  onDiscard: (messageId: string) => void
   open: boolean
   onToggle: () => void
   onDrop: TaskAction
@@ -23,7 +30,7 @@ interface Props {
 }
 
 /** "Tasks": messages sent while the chat ran, oldest first; each goes in on its own once the run before it ends. */
-export function TasksTray({ tasks, steering = [], open, onToggle, onDrop, onSend = null }: Props) {
+export function TasksTray({ tasks, steering = [], unsent = [], onRetry, onDiscard, open, onToggle, onDrop, onSend = null }: Props) {
   const listId = useId()
   const head = useRef<HTMLButtonElement>(null)
   const drops = useRef(new Map<string, HTMLButtonElement>())
@@ -59,12 +66,15 @@ export function TasksTray({ tasks, steering = [], open, onToggle, onDrop, onSend
     })
   }
 
+  const failed = unsent.filter((p) => p.error !== null).length
+
   return (
     <div ref={root} className="tasks-tray" data-testid="tasks-tray">
       <TrayHead
         testId="tasks-head"
         label="Tasks"
-        count={tasks.length + steering.length}
+        count={tasks.length + steering.length + unsent.length}
+        {...(failed > 0 ? { alert: `${failed} failed` } : {})}
         open={open}
         onToggle={onToggle}
         controls={listId}
@@ -159,6 +169,59 @@ export function TasksTray({ tasks, steering = [], open, onToggle, onDrop, onSend
               </div>
             )
           })}
+        {open &&
+          unsent.map(({ item, error }) => (
+            <div
+              key={item.id}
+              className={error === null ? 'task-row unsent' : 'task-row unsent failed'}
+              data-testid="unsent-row"
+              data-state={error === null ? 'sending' : 'failed'}
+            >
+              <span className="task-dot" aria-hidden="true" />
+              <span className="task-text" data-tip={withoutBoard(item.text) || undefined}>
+                {taskLabel(item)}
+              </span>
+              {error === null ? (
+                <span className="sr-only">Sending</span>
+              ) : (
+                <>
+                  <span className="unsent-note" role="alert" data-tip={error}>
+                    Failed to send: {error}
+                  </span>
+                  <span className="task-actions">
+                    <button
+                      type="button"
+                      className="unsent-retry"
+                      data-testid="unsent-retry"
+                      aria-label={`Retry: ${taskName(item)}`}
+                      disabled={onRetry === null}
+                      onClick={() => {
+                        head.current?.focus() // the button goes with its row
+                        onRetry?.(item.id)
+                      }}
+                    >
+                      Retry
+                    </button>
+                    <button
+                      type="button"
+                      className="task-action"
+                      data-testid="unsent-discard"
+                      aria-label={`Remove unsent message: ${taskName(item)}`}
+                      data-tip="Remove"
+                      onClick={() => {
+                        head.current?.focus()
+                        onDiscard(item.id)
+                      }}
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                      </svg>
+                    </button>
+                  </span>
+                </>
+              )}
+            </div>
+          ))}
       </div>
     </div>
   )

@@ -141,7 +141,7 @@ describe('composer state for Undo send', () => {
   it('beginSend after a hold leaves what was typed since in the box', () => {
     const s = createInitialChatsState({ c1: 'typed since' })
     const item: UserItem = { type: 'user', id: 'u1', text: 'held', ts: 1 }
-    const next = applyBeginSend(s, 'c1', { asTask: false, text: 'held', item, fromComposer: true, clearPicks: false, boxCleared: true })
+    const next = applyBeginSend(s, 'c1', { text: 'held', item, fromComposer: true, clearPicks: false, boxCleared: true })
     expect(next.drafts.c1).toBe('typed since')
     expect(next.pendingSends.c1).toHaveLength(1)
   })

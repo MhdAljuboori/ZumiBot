@@ -20,8 +20,12 @@ and the click that ends the press sends nothing more; while a reply runs and the
 (`STEER_TIP`). Both only where Enter can steer (`takesSteers`: a single chat on an engine with the `steer` cap, Claude and Codex; the `steers` prop); a room's or another
 engine's Send keeps its plain tip, since there everything sent while it works queues. A dictation's held send goes the way the user sent it (`sendHow` ref). `onSend` carries `how` through ChatView
 to `App.sendMessage`, which passes `steer: true` as `chats:send`'s 7th argument only for `'steer'` (every other caller sends 6, as
-before). While the chat is busy no optimistic bubble is drawn either way: the message shows from the meta push, as a steering row
-or a task row. `rejectedSendState` treats an id in `steering` as queued, so a dropped socket shows no error.
+before). While the chat is busy no optimistic bubble is drawn either way: the message is a dimmed row at the end of the Tasks tray
+from the moment it is sent (`PendingSend.task`, `splitPending`), until the meta push brings its steering or task row (`unqueued`,
+same id). A send that never reached the server stays as a failed row with the reason, **Retry** (the same text, files, picks and
+command under a new id) and ×, and the tray's head says "1 failed"; the text does not go back in the box. `rejectedSendState`
+treats an id in `steering` as queued, so a dropped socket shows no error. Ctrl/Cmd+Enter on a busy chat also skips the Undo send
+wait (`queuesAtOnce`): the row's × takes it back.
 
 **Server gate** (`rpc/handlers/chatsHandlers.ts` `chats:send`, `TaskQueue.submit` with `SubmitOptions.steer`). The handler reads `steer` as a
 boolean or absent (anything else is a `TypeError`; `false` is as absent) and never steers a `/todo` or a to-do command. Under the chat's lock, when the
@@ -84,14 +88,15 @@ user item follows the message, so the cut runs at the previous turn's `end` with
 
 **The tray** (`TasksTray.tsx`, `ChatView.tsx`). Unread steers (`ChatMeta.steering`) are rows above the task rows, with a filled
 accent dot and "Waiting for the agent's next step" (`STEER_WAITING`), no buttons (they are sent); the head counts both lists.
-DOM hook: `steer-row`.
+DOM hooks: `steer-row`, `unsent-row` (`data-state` `sending` or `failed`), `unsent-retry`, `unsent-discard`.
 
 **Tests.** Unit: `streamParser.test.ts`, `claudeRunner.test.ts` (write, buffer before spawn, close rule, grace), `steer.test.ts`,
 `costBaseline.test.ts`, `chatStore.test.ts`, `chatService.test.ts` ("mid-turn steers"), `taskQueue.test.ts`,
 `rpc/handlers.test.ts`, `sideRun.test.ts`, `codexRunner.test.ts` (`turn/steer`), frontend `sendKeys.test.ts`, `sendFailure.test.ts`, `messageEdit.test.ts`. The fake
 claude takes later stdin user lines: `#WAIT_STEER` waits for one, `#STEER_REPLAY` waits for one and echoes it, and `#WAIT_FILE
 <path>` holds the script until a file exists. `npm run e2e:steer` (`e2e/steer.e2e.mjs`, fake claude) drives the UI: the waiting
-row, the bubble inside the reply with no Edit/Resend/Fork, Ctrl+Enter and a held Send queuing tasks that run as their own turns.
+row, the bubble inside the reply with no Edit/Resend/Fork, Ctrl+Enter and a held Send queuing tasks that run as their own turns, a
+queued row shown before a slow server answers, and a refused one's Retry and ×.
 `npm run e2e` runs `e2e/steerProbe.mjs --soft` against the real CLI (one short Haiku run that sleeps in Bash and gets a steer
 during it): PASS when the steer is echoed before the turn's one result; FAILED when it only comes as a turn of its own or never
 echoes; `ZUMIBOT_SKIP_STEER_PROBE=1` skips it.

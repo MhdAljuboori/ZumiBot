@@ -1,7 +1,16 @@
 import type { Arm } from '../state/webPick'
+import { showToolbarIcon } from './toolbarIcon'
 
 // Content scripts share a page's process, so they must not be able to read the pairing token.
 void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
+
+// Chrome forgets a drawn icon when it closes, and wakes this script at its start only for a listener.
+const showIcon = (): void => void showToolbarIcon().catch(() => undefined)
+chrome.runtime.onStartup.addListener(showIcon)
+chrome.storage.local.onChanged.addListener((c) => {
+  if (c.accent) showIcon()
+})
+showIcon()
 
 // The click or the shortcut is what grants this one tab (activeTab). The panel does the rest; it sees neither, so it is told by storage.
 const arm = (tab: chrome.Tab | undefined, now: boolean): void => {

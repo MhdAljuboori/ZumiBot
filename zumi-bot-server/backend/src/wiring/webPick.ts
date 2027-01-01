@@ -35,7 +35,8 @@ export function wireWebPick(
     access,
     files: needs.files,
     limiter: createLimiter({ now: Date.now }),
-    webDir: ctx.config.webDir
+    webDir: ctx.config.webDir,
+    mode: ctx.config.mode
   })
   return {
     store,

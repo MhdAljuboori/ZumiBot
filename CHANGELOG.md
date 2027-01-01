@@ -2,6 +2,15 @@
 
 What changed in each ZumiBot release, newest first. The release notes on GitHub come from here.
 
+## v0.9.5 — 2027-01-01
+
+- The **Worktree** switch now sits beside the folder on the new chat screen, so a chat can run on its own branch in one click. It was at the bottom of the folder menu before. It works as it did: it is remembered for the repository.
+- The ZumiBot button in Chrome's toolbar takes your color theme. Download the extension once more in **Settings**, **Chrome extension** to get this.
+- A message you queue with Ctrl+Enter (Cmd+Enter on a Mac) while an agent replies now joins the **Tasks** list at once. It no longer waits out the 5 seconds of **Undo send**, nor for the server's answer; ✕ on its row takes it back.
+- A message that could not be queued stays in the **Tasks** list, marked **Failed to send** with the reason. Choose **Retry** to send it again, or ✕ to drop it.
+- Fixed: **Get it in Settings** in Chrome's side panel opened a page that does not exist when your server runs inside the desktop app. It now opens the ZumiBot app on **Settings**, **Chrome extension**.
+- Fixed: on phones and in narrow windows, the agent and folder names under a new chat's message box were cut short. They now have more room, and a new room's buttons wrap onto a second line instead of being squeezed.
+
 ## v0.9.4 — 2026-12-30
 
 - Routines take images and files: choose **Attach files** under the prompt, paste or drop, and the agent gets them on every run.

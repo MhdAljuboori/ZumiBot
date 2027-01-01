@@ -11,7 +11,7 @@
 //
 // DOM hooks relied on (data-testid): chat-git, chat-git-dirty, archived-note, archived-worktree, new-chat, new-chat-agent,
 //   new-chat-agent-option (+ data-agent-name), new-chat-folder, new-chat-folder-option (+ data-cwd), new-chat-worktree,
-//   new-chat-folder-worktree, changes-panel, change-row (+ data-path, data-kind), changes-count, changes-scope-uncommitted,
+//   changes-panel, change-row (+ data-path, data-kind), changes-count, changes-scope-uncommitted,
 //   changes-scope-base, diff-row (+ data-kind, data-row), selection-menu, selection-comment, review-form-text, review-add,
 //   review-bar, review-toggle, review-row, review-edit, review-delete, review-send, review-dot, changes-agent-tree.
 // Stored state read: <dataDir>/chats.json (worktree: root, kept, removed), <dataDir>/chats/<id>.json (items).
@@ -345,13 +345,17 @@ async function main() {
   await page.locator(`${tid('new-chat-agent-option')}[data-agent-name="${AGENT}"]`).click()
   await page.locator(tid('new-chat-folder')).click()
   await page.locator(`${tid('new-chat-folder-option')}[data-cwd="${join(repo, 'angular')}"]`).click()
-  await page.locator(tid('new-chat-folder-worktree')).waitFor({ timeout: T })
-  await page.locator(tid('new-chat-folder')).click()
   const toggle = page.locator(tid('new-chat-worktree'))
   await toggle.waitFor({ timeout: T })
   await waitFor(async () => (await toggle.getAttribute('aria-checked')) === 'true', T, 'the toggle to be checked for the repo')
   assert(await toggle.isEnabled(), 'the toggle is disabled inside a repo')
-  ok('8a new-chat: the repo folder shows the checked toggle and the branch mark on the folder chip')
+  await toggle.click()
+  await waitFor(async () => (await toggle.getAttribute('aria-checked')) === 'false', T, 'the toggle to turn off')
+  assert(!(await rpc(page, 'app:gitFolder', repo)).worktree, 'turning the toggle off was not saved for the repo')
+  await toggle.click()
+  await waitFor(async () => (await toggle.getAttribute('aria-checked')) === 'true', T, 'the toggle to turn on again')
+  assert((await rpc(page, 'app:gitFolder', repo)).worktree, 'turning the toggle on was not saved for the repo')
+  ok('8a new-chat: the repo folder shows the toggle on beside the folder chip, and a click saves it for the repo')
 
   await page.goto(h.origin)
   await page.locator(tid('new-chat')).waitFor({ timeout: T })
@@ -359,11 +363,11 @@ async function main() {
   await page.locator(`${tid('new-chat-agent-option')}[data-agent-name="${AGENT}"]`).click()
   await page.locator(tid('new-chat-folder')).click()
   await page.locator(`${tid('new-chat-folder-option')}[data-cwd="${plain}"]`).click()
-  await page.locator(tid('new-chat-folder')).click()
   await toggle.waitFor({ timeout: T })
-  await waitFor(async () => await toggle.isDisabled(), T, 'the toggle to be disabled outside a repo')
-  assert((await toggle.getAttribute('data-tip')) === 'Not a git repository', `tooltip reads ${await toggle.getAttribute('data-tip')}`)
-  assert((await page.locator(tid('new-chat-folder-worktree')).count()) === 0, 'the branch mark shows for a non-repo folder')
+  // The switch is also disabled while the folder is still being read, so wait for the answer's own tooltip.
+  await waitFor(async () => (await toggle.getAttribute('data-tip')) === 'Not a git repository', T, 'the not-a-repo tooltip')
+  assert(await toggle.isDisabled(), 'the toggle is enabled outside a repo')
+  assert((await toggle.getAttribute('aria-checked')) === 'false', 'the toggle is on for a non-repo folder')
   ok('8b new-chat: a non-repo folder disables the toggle ("Not a git repository")')
 
   // 8c. an agent that makes a worktree of its own: the chip and Changes follow it, not the checkout the chat opened in

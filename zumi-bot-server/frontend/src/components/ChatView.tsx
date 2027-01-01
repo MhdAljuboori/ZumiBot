@@ -14,7 +14,7 @@ import type { Reminder } from '@zumibot/shared/reminders'
 import type { ChatRating, Rating } from '@zumibot/shared/ratings'
 import type { RoutinesSnapshot } from '@zumibot/shared/routines'
 import type { DraftFiles } from '../state/draftFiles'
-import { isSending, type PendingSend } from '../state/pendingSends'
+import { isSending, splitPending, type PendingSend } from '../state/pendingSends'
 import { replyOptionsOf } from '../state/replyOptions'
 import { useSuggestedRepliesOn } from '../useSuggestedReplies'
 import { sentTexts } from '../state/promptHistory'
@@ -237,6 +237,9 @@ interface Props {
   }
   /** Removes a queued message before it is sent; resolves false when that failed. */
   onDropTask: (taskId: string) => Promise<boolean>
+  /** A message that never reached the queue: its row's Retry and ×. */
+  onRetryUnsent: (messageId: string) => void
+  onDiscardUnsent: (messageId: string) => void
   /** Sends a queued message now; offered only while the queue holds its tasks (a paused group, or a held chat). */
   onSendTask: (taskId: string) => Promise<boolean>
   /** The Later tray's × and Send now on a /later message; each resolves false when it failed. */
@@ -484,6 +487,8 @@ export function ChatView({
   ratings,
   watches,
   onDropTask,
+  onRetryUnsent,
+  onDiscardUnsent,
   onSendTask,
   onLaterCancel,
   onLaterNow,
@@ -765,7 +770,8 @@ export function ChatView({
     draftEmpty: draft.trim() === '' && files.files.length === 0 && replyTo === null
   })
   const suggestion = offered && 'placeholder' in offered ? offered.placeholder : undefined
-  const failed = Object.fromEntries(pending.flatMap((p) => (p.error === null ? [] : [[p.item.id, p.error]])))
+  const { bubbles, rows: unsent } = splitPending(pending)
+  const failed = Object.fromEntries(bubbles.flatMap((p) => (p.error === null ? [] : [[p.item.id, p.error]])))
   const history = sentTexts([...state.items, ...pending.map((p) => p.item)], chat.tasks)
   // Stable references: the Composer repaints its colours whenever these change, and a streaming delta re-renders this view.
   // Room order; a member that failed to load can be neither mentioned nor asked for a command.
@@ -784,7 +790,7 @@ export function ChatView({
   // A single chat's `@` asks another agent: the same list a room uses, without the chat's own agent.
   const selfName = chat.agentName
   const askable = useMemo(() => askableAgents(agents, selfName, asks.peers), [agents, selfName, asks.peers])
-  const listItems = pending.length === 0 ? state.items : [...state.items, ...pending.map((p) => p.item)]
+  const listItems = bubbles.length === 0 ? state.items : [...state.items, ...bubbles.map((p) => p.item)]
   // Under the reply that asked, in the thread's scroll: pinned over the box it hid the reply on a phone's short screen.
   const replyButtons = offered && 'buttons' in offered && (
     <ReplyOptions
@@ -812,7 +818,7 @@ export function ChatView({
             }
           : undefined
       }
-      loading={state.start === null && pending.length === 0}
+      loading={state.start === null && bubbles.length === 0}
       quoted={state.quoted}
       hasOlder={(state.start ?? 0) > 0}
       loadingOlder={loadingOlder}
@@ -852,7 +858,7 @@ export function ChatView({
           ? null
           : { found: foundTargets({ codex: codexInfo, agy: agyInfo, grok: grokInfo }), go: onContinueOn }
       }
-      pendingIds={new Set(pending.map((p) => p.item.id))}
+      pendingIds={new Set(bubbles.map((p) => p.item.id))}
       caps={caps}
       commandAgents={chat.group ? loadable : singleAgents}
       mentionMembers={chat.group ? loadable : askable}
@@ -896,10 +902,13 @@ export function ChatView({
   const steering = chat.steering ?? []
   // Shows itself only while this tab holds a capture for the chat; in the island's popup too.
   const shareBar = <ScreenShareBar chatId={chat.id} pendingIds={screenPending(state.items).map((i) => i.id)} />
-  const tasksTray = (shownTasks.length > 0 || steering.length > 0) && (
+  const tasksTray = (shownTasks.length > 0 || steering.length > 0 || unsent.length > 0) && (
     <TasksTray
       tasks={shownTasks}
       steering={steering}
+      unsent={unsent}
+      onRetry={!offline && cliFound ? onRetryUnsent : null}
+      onDiscard={onDiscardUnsent}
       open={!collapsed.has('tasks')}
       onToggle={() => toggleTray('tasks')}
       onDrop={onDropTask}

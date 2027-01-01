@@ -199,7 +199,7 @@ async function main() {
   await panel.locator(tid('wp-connect')).click()
   await view.locator(tid('panel-home')).waitFor({ timeout: T })
   await panel.locator(tid('wp-update')).waitFor({ timeout: T })
-  assert((await panel.locator(tid('wp-update-get')).getAttribute('href')) === `${h.origin}/settings/chrome`, 'the notice links elsewhere')
+  assert((await panel.locator(tid('wp-update-get')).getAttribute('href')) === 'zumibot://settings/chrome', 'the notice links elsewhere')
   if (shots) await panel.screenshot({ path: join(shots, 'update.png') })
   await panel.locator(tid('wp-update-skip')).click()
   await panel.reload()
@@ -226,6 +226,28 @@ async function main() {
   await view.locator(tid('panel-home')).waitFor({ timeout: T })
   await app.goto(`${h.origin}/settings/chrome`)
   ok('the panel follows the switches of the app, and changes them')
+
+  // The toolbar icon: Chrome has no way to read it back, so what the background script hands to Chrome is kept.
+  await worker.evaluate(() => {
+    const real = chrome.action.setIcon.bind(chrome.action)
+    globalThis.shown = []
+    chrome.action.setIcon = async (o) => {
+      await real(o)
+      const px = o.imageData?.[48]
+      globalThis.shown.push(px ? { size: px.width, z: [...px.data.slice((36 * 48 + 24) * 4, (36 * 48 + 24) * 4 + 4)] } : { path: o.path })
+    }
+  })
+  const shown = () => worker.evaluate(() => globalThis.shown.at(-1))
+  await rpc(app, 'app:setAccent', 'coral')
+  await panel.reload()
+  await view.locator(tid('panel-home')).waitFor({ timeout: T })
+  const coral = await until('a drawn toolbar icon', shown)
+  assert(JSON.stringify(coral) === JSON.stringify({ size: 48, z: [255, 138, 91, 255] }), `not coral: ${JSON.stringify(coral)}`)
+  await rpc(app, 'app:setAccent', 'blue')
+  await panel.reload()
+  await view.locator(tid('panel-home')).waitFor({ timeout: T })
+  await until('the packed icon again', async () => (await shown()).path)
+  ok('the toolbar icon takes the color theme')
 
   // 3. Picking on the page.
   const page = await ctx.newPage()

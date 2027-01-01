@@ -221,6 +221,9 @@ export function NewChatView({
   // On an agent's start screen its intro and the "Message <agent>" placeholder already name it, so a compact row
   // gives the agent chip's room to the run and folder chips: just its icon (the name stays in the DOM, hidden).
   const agentIconOnly = compact && introAgent !== undefined
+  // The Worktree switch drops its label on a compact row, and beside the separate model, mode and effort chips, where
+  // the label would push the full row past the box and fold those chips.
+  const worktreeIconOnly = compact || runChanged
 
   // Jev's pick for the message typed so far, asked after a pause in typing. The server answers null while Jev is off.
   const query = suggestQuery(draft, agents)
@@ -315,7 +318,7 @@ export function NewChatView({
         onBlocked={onBlocked}
         focusRequest={focusRequest}
       >
-        <div ref={fit.ref} className={compact ? 'pickers compact' : 'pickers'}>
+        <div ref={fit.ref} className={['pickers', compact && 'compact', group && 'room-row'].filter(Boolean).join(' ')}>
           {group ? (
             <button
               ref={membersChip}
@@ -374,6 +377,7 @@ export function NewChatView({
               effort={effortView}
               testId="new-chat-run"
               label={runChanged || modelPreview ? undefined : RUN_SETTINGS_LABEL}
+              iconOnly={compact && !runChanged && !modelPreview}
               onModel={(model) => onDraftChange({ ...draft, model: model ?? undefined })}
               onMode={(v) => onDraftChange({ ...draft, permissionMode: isChatMode(v) ? v : undefined })}
               onEffort={(v) => onDraftChange({ ...draft, effort: isEffort(v) ? v : undefined })}
@@ -434,17 +438,35 @@ export function NewChatView({
             >
               <FolderIcon />
               <span className="picker-text">{draft.cwd !== null ? folderName(draft.cwd) : NO_FOLDER_LABEL}</span>
-              {git?.worktree && draft.cwd !== null && (
-                <MenuIcon name="gitBranch" className="menu-icon git-icon" data-testid="new-chat-folder-worktree" />
-              )}
               <Caret />
+            </button>
+          )}
+          {!agent?.builtIn && draft.cwd !== null && (
+            <button
+              type="button"
+              className={['picker', 'chip-switch', worktreeIconOnly && 'icon-only', git?.worktree && 'set'].filter(Boolean).join(' ')}
+              data-testid="new-chat-worktree"
+              role="switch"
+              aria-label="Worktree"
+              aria-checked={git?.worktree === true}
+              disabled={!git?.repo}
+              data-tip={
+                git?.repo === false
+                  ? 'Not a git repository'
+                  : 'Isolate in worktree: runs on its own branch next to the repo. Remembered for every new chat in this repo.'
+              }
+              onClick={() => onToggleWorktree(git?.worktree !== true)}
+            >
+              <span className="chip-switch-track" aria-hidden="true" />
+              {worktreeIconOnly && <MenuIcon name="gitBranch" className="menu-icon git-icon" />}
+              <span className="picker-text">Worktree</span>
             </button>
           )}
           {group && <RoleChip role={draft.role} onSave={(role) => onDraftChange({ ...draft, role })} />}
           {group && (
             <button
               type="button"
-              className={['picker', 'council-switch', draft.council && 'set'].filter(Boolean).join(' ')}
+              className={['picker', 'chip-switch', draft.council && 'set'].filter(Boolean).join(' ')}
               data-testid="new-chat-council"
               role="switch"
               aria-checked={draft.council}
@@ -452,7 +474,7 @@ export function NewChatView({
               onMouseDown={(e) => e.stopPropagation()}
               onClick={() => onDraftChange({ ...draft, council: !draft.council })}
             >
-              <span className="council-switch-track" aria-hidden="true" />
+              <span className="chip-switch-track" aria-hidden="true" />
               <span className="picker-text">Council</span>
             </button>
           )}
@@ -553,38 +575,6 @@ export function NewChatView({
                 <MenuIcon name="folderOpen" />
                 Choose folder…
               </button>
-              {draft.cwd !== null && !agent?.builtIn && (
-                <>
-                  <div className="menu-sep" role="separator" />
-                  <button
-                    type="button"
-                    role="menuitemcheckbox"
-                    className="member-option worktree-option"
-                    aria-checked={git?.worktree === true}
-                    data-menu-search="keep"
-                    disabled={!git?.repo}
-                    data-tip={git?.repo === false ? 'Not a git repository' : undefined}
-                    data-testid="new-chat-worktree"
-                    onClick={() => onToggleWorktree(git?.worktree !== true)}
-                  >
-                    <span className="check" aria-hidden="true">
-                      {git?.worktree === true && (
-                        <svg viewBox="0 0 16 16">
-                          <path
-                            d="M3.5 8.5l3 3 6-7"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.8"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      )}
-                    </span>
-                    <span>Isolate in worktree — runs on its own branch next to the repo</span>
-                  </button>
-                </>
-              )}
             </>
           )}
         </div>

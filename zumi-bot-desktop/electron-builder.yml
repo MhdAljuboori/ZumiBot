@@ -7,7 +7,7 @@ directories: { buildResources: build, output: dist }
 # resources/sherpa-onnx (extraResources below), never the asar's.
 files: [out/**, '!out/main/sync/**', '!node_modules/sherpa-onnx/**', package.json]
 protocols:
-  - name: ZumiBot sync
+  - name: ZumiBot
     schemes: [zumibot]
 # Ship the complete dist: server, worker, MCP bridge, shared chunks and pinned Playwright assets.
 # Chromium is installed explicitly into the user data dir, never downloaded at app startup.

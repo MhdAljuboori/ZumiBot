@@ -4,6 +4,7 @@ import type { Ref } from 'react'
 export function TrayHead({
   label,
   count,
+  alert,
   open,
   onToggle,
   testId,
@@ -12,6 +13,8 @@ export function TrayHead({
 }: {
   label: string
   count: number
+  /** What needs the user in it, said beside the count so a collapsed tray does not hide it. */
+  alert?: string
   open: boolean
   onToggle: () => void
   testId: string
@@ -31,6 +34,7 @@ export function TrayHead({
         onClick={onToggle}
       >
         <span>{count > 0 ? `${label} · ${count}` : label}</span>
+        {alert !== undefined && <span className="tray-alert">{alert}</span>}
         <span className={open ? 'tray-caret open' : 'tray-caret'} aria-hidden="true">
           ▾
         </span>

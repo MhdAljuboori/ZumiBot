@@ -999,6 +999,16 @@ describe('createChatsStore', () => {
     unsub()
   })
 
+  it('beginSend shows a queued message at once, with what a retry needs', () => {
+    const store = createChatsStore(fakeDeps().deps)
+    const item = userItem('m1', 'later')
+    const task = { files: readyFiles, picks: [], how: 'queue' as const }
+    store.setDraft('c1', 'later')
+    store.beginSend('c1', { task, text: 'later', item, fromComposer: true, clearPicks: false })
+    expect(store.getState().pendingSends.c1).toEqual([{ item, error: null, task }])
+    expect(store.getState().drafts.c1).toBe('')
+  })
+
   it('notifies subscribers once per compound action and handles failChat/beginSend/restoreSendDraft/writers', () => {
     const fake = fakeDeps()
     const store = createChatsStore(fake.deps)
@@ -1016,7 +1026,7 @@ describe('createChatsStore', () => {
     // beginSend updates pendingSends, clears error/notice/draft/files/picks/reply in ONE notification
     onChange.mockClear()
     const item = userItem('m1', 'hello')
-    store.beginSend('c1', { asTask: false, text: 'hello', item, fromComposer: true, clearPicks: true })
+    store.beginSend('c1', { text: 'hello', item, fromComposer: true, clearPicks: true })
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(store.getState().pendingSends.c1).toEqual([{ item, error: null }])
     expect(store.getState().sendErrors.c1).toBeUndefined()

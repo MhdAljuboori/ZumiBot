@@ -46,14 +46,29 @@
 }
 /* The new-chat row when compact (a phone, or a pane too narrow for the full row) keeps to one line too: each chip gets
    an equal share of the room, capped at its own width, so a short label stays whole and only the longest ones give up
-   letters to an ellipsis. The Role chip keeps its size. */
-.pickers.compact:not(.one-line) > .picker:not(.role-chip) {
+   letters to an ellipsis. The Role chip and the Worktree switch keep their size. */
+.pickers.compact:not(.one-line) > .picker:not(.role-chip, .chip-switch.icon-only) {
   flex: 1 1 0;
   max-width: max-content;
+}
+/* A room adds Role and Council, too many for one line: its compact row wraps and keeps every label whole. It never
+   scrolls sideways, since the Role chip's popup is drawn inside it. */
+.pickers.compact.room-row {
+  flex-wrap: wrap;
+}
+.pickers.compact.room-row > .picker:not(.role-chip, .chip-switch.icon-only) {
+  flex: 0 1 auto;
+}
+/* The carets give their room to the names there. */
+.pickers.compact:not(.one-line) > .picker .caret {
+  display: none;
 }
 /* An agent's start screen names the agent above the row, so its compact chip is the icon alone (NewChatView). */
 .picker.icon-only .picker-text {
   display: none;
+}
+.chip-switch.icon-only {
+  flex: none;
 }
 .picker {
   display: inline-flex;
@@ -122,14 +137,6 @@
   color: var(--warning);
   font-size: 10px;
   line-height: 1;
-}
-.picker-menu .worktree-option {
-  align-items: flex-start;
-  max-width: 300px;
-  white-space: normal;
-}
-.worktree-option .check {
-  margin-top: 1px;
 }
 .picker-menu {
   min-width: 220px;
